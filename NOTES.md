@@ -2246,3 +2246,456 @@ CSSI-000005 empty. Decided (AskUserQuestion): required + a list.
   RentalBasis; CSSI-000003 2MR00551 BK's "100|0.00" band became Free Qty 100 with the 0.023 / 0.021 bands kept (the
   same reading the Inter-Billing take gives an older HQ). CSSI-000005 still has no Contract Start -- it must be filled
   before it can be saved again. The client's other PCs take 1.5.0.10 on their next AutoCount start.
+
+## 21/10 — Rental lump sum (1 MTH) + 11-mode dropdown
+
+- New contract column `RentalLumpSum` (v21). On: every rental of an invoice prints as ONE row, Qty 1, UOM MTH, at the machines' total (fold key `RL|contract|item`; prices no longer split it).
+- Meters & Pricing: Billing mode dropdown (modes 1–11 + 12/13 = lump sum, one invoice / rental + meter invoice); Advanced shows the old buttons + a "Rental as one lump-sum line" tick.
+- NOT YET TESTED on a real Generate: `ScpInvoiceBuilder.EnsureItemUom` adds UOM MTH (rate 1) to the rental item through ItemDataAccess when the item lacks it (ATPTEST's RENTAL item has only UNIT). Check the first real lump-sum invoice saves with UOM MTH.
+- Fold checked with tests/demo-shapes on MODE-T2 (3 x 250 + 2 x 400 -> 1 @ 1,550.00). Its ScreenCheck does not know lump sum, so it reports "rental: screen 5 vs paper 1" for such a contract.
+
+## 2/11 - Hide meter readings on the invoice (option A)
+- New tick "the meter readings" in Meters & Pricing > "Under each charge, print" (v22 `ShowReadingsOnLine`, default Y).
+- Off: Current / Previous / S/N / FOC / Usage rows and the legacy More Description block are dropped; Qty and price stay; Billing Period still prints.
+- The "Under each charge, print" box now shows in normal mode too (moves to the left when Advanced is folded).
+- Carried by save, load, Copy From, Sample Invoice and InterBill take (InterBill now also carries the model/serial/unit ticks).
+
+## 3/11 — Plug-in auto-update from S3
+
+- `Classes\ScpPluginUpdater.cs`, started from `PluginMain.BeforeLoad`: 30 s after login and then hourly it reads
+  `https://prisma-atp-updates.s3.ap-southeast-5.amazonaws.com/atp/plugin/latest.json`. Newer than the running
+  version and than `dbo.PlugIn.Version` → download to `%LOCALAPPDATA%\ATP\PluginUpdate`, SHA256 check,
+  `PlugInManager.InstallPackage(db, file, true)` on the UI thread, then "Plug-in updated — log out and log in again".
+  Other PCs on the same book see the book already newer and only get the message. Log: `%LOCALAPPDATA%\ATP\PluginUpdate\update.log`.
+- Only inside `Accounting.exe` (ShadowMain/ATPCHECK launcher skipped, or S3 would overwrite the dev build).
+  Off per book: PumsConfig `PLUGIN_AUTO_UPDATE = N`. Test switches: `ATP_PLUGIN_UPDATE_TEST=1`,
+  `ATP_PLUGIN_UPDATE_MANIFEST=<url or path>`, `ATP_PLUGIN_UPDATE_FORCE=1`.
+- Release: bump the version in PluginMain.cs / AssemblyInfo.cs / PLUGIN_CONFIG.md (+ regenerate .appp), then
+  `.\release-plugin.ps1` (builds the .app, uploads it, then latest.json last). Uploading latest.json = every client updates within the hour.
+- Tested 3/11 on ATPTEST (forced, local manifest): installed while logged in, no error, popup shown.
+- Clients get it only from the first version that contains this code — that one is installed by hand.
+- About / Check for Updates now has a Plug-in section: installed vs latest on S3, "Update to vX" installs it at once
+  (same download + SHA256 + InstallPackage as the hourly check) and shows the log-in-again message. If the book
+  already has the new version (another PC), it says log out/in instead of offering the button.
+- 4/11: Inter-Billing Setup footer pings ATP_API_PUBLIC_URL (default https://atpwebhook.prismatechnology.com.my)/api/ping - green/amber/red, every minute.
+- 4/11: **1.5.0.12 released to S3** (first plug-in release; latest.json live). Every 1.5.0.11 install updates itself within the hour. Copy: C:\Temp\ServiceContractPhotocopier-1.5.0.12.app
+- 4/11: **1.5.0.13 released to S3** - About: ATPApi This PC / Internet addresses (links to /api/ping), Healthy light with book + ms + time, Check Health button. Verified offscreen render (renderabout harness in scratchpad) and public download SHA.
+
+## 5/11 — "Method not found: GetLargeImage_Delete2" on a customer's NEWER AutoCount (1.5.0.14, NOT uploaded)
+- Customer's newer AutoCount no longer has `IAutoCountImage.GetLargeImage_Delete2()`; dev AutoCount is 2.2.26.36 and has it. The call fails when the method holding it is JIT-compiled, so the try/catch inside never helps and the whole form dies.
+- All 118 icon calls in 20 files now go through `Classes\ScpImage.Get(images, "GetLargeImage_X")`: by-name lookup, then without trailing digits (Delete2 -> Delete), then no icon. Don't add direct `img.GetLargeImage_*()` calls.
+- Tested on ATPTEST only: no direct refs in the built DLL, fallback cases pass, all 25 icon names resolve, 20 forms construct, list + contract toolbars look unchanged. NOT tested on the customer's AutoCount build.
+- OPEN: other AutoCount/DevExpress calls may also be gone on the newer build. Need the customer's Rev + AutoCount*.dll / DevExpress*.dll to scan before uploading. `.app`: C:\Temp\ServiceContractPhotocopier-1.5.0.14.app. S3 still 1.5.0.13.
+- 5/11: **1.5.0.14 released to S3** on the user's request (same .app as tested on ATPTEST, SHA 2c8032b3...). Still to confirm on the customer's newer AutoCount.
+
+## 5/11 — Audit against AutoCount 2.2.29.41 (customer) vs 2.2.26.36 (dev); 1.5.0.15 built, NOT uploaded
+- Method: resolved all 155k IL tokens of the built plug-in against each build's DLLs (positive control reproduced "Method not found: GetLargeImage_Delete2"), fingerprinted 151k AutoCount methods old vs new, followed calls from ours, read DB scripts 2.2.92-94. Tools in the session scratchpad (apiscan), not in the repo.
+- Result: 0 missing except `AutoCount.StockMaint` (customer DLL copy cut off, so StockRequestTask_Form.BtnCreateLoc_Click unverified; signatures match in the decompiled source, bodies are damaged there). ATPApi 1.0.2: 0 problems. DevExpress same 22.2.7. 125 forms construct on both builds.
+- Removed icons: GetLargeImage_Delete2 (-> Delete), GetSmallImage_Delete (-> DeleteDetail, added in ScpImage for 1.5.0.15).
+- By-name reflection still fine: ReportTool.ApplyReportOption, InvoiceListingReport.PreparingReportDataSet are byte-identical.
+- Behaviour read, no change needed: MailHelper default sender (ours passes From explicitly); CheckAndFixDocumentStructure adds EmailAddress; TaxUtils adds SVR-6 rental exemption to the tax summary (AutoCount's own rule, reads its TaxCode table); DB 2.2.92 renames TaxEntity.SSTRegisterNo etc. (we don't use them), 2.2.93 deactivates all 'Malaysia GST' tax codes.
+- NOT tested: running on a real 2.2.29.41 book - Generate invoice, print, email, DO, CN.
+- 5/11: **1.5.0.15 released to S3** on the user's request. Still not run on a real 2.2.29.41 book.
+
+
+## 18/11 Billing modes 14 and 15 (from V8 October-2026 invoices)
+- Read-only analysis of V8 `v8_atp_main` @ 192.168.1.92:3309 (root, no password): every non-cancelled MR invoice dated Oct 2026 that carries readings (1,629), grouped by CSSI base number. Lists in `reports\客户发票格式-2026年10月-v3.xlsx` (one row per contract, format in words + usable modes) and `reports\Proof-CSSI-00001666-No-Rental.pdf`.
+- Two contracts fit none of the 13: Tangkak CSSI 00002949 (one invoice, rental + BK/CL per machine) and Fastrocom CSSI 00002726 (rental apart as lump sum, BK/CL per machine). Added as modes 14 `ONE|P|P` and 15 `RS|L|P` in `RentalGroupPrice_Form` (ModeShapes + CboMode items). Engine unchanged: both shapes were already reachable via Advanced (RentalLumpSum only touches rental rows; meter grouping is independent).
+- NOT yet verified with View Sample Invoice against the V8 invoices (DEMO-TGK / DEMO-F19 on AED_ATPTEST are not set to the October shapes).
+- Gaps in the analysis: 13 Oct MR invoices have no reading link (e.g. MR2610.0001-0004, 0378/.R, Politeknik 1115/.R), and 133 ATP-INV manual invoices are not included.
+
+## 25/11 Plug-in sets the line tax code itself (ScpLineTax); not released
+- Found while testing the V8 migration on `AED_ATPNEW_ACCTEST` (a copy of AED_ATPNEW): every plug-in invoice line came out with NO tax code. Rental items set to SV-6 and Tax Exemption rows set to SV-EB2B6 / SV-E6 were both blanked.
+- Cause: the book's `Settings.MalaysiaSST` has `UseDefaultSSTTaxCode=true` with an empty `DefaultSSTTaxCode`. From the SST start date `GSTHelper.GetChangeDefaultTaxCode` replaces every sales line's code with that empty default.
+- Rejected fix, turning the option off: meter items without a tax code then fall back to SR, which is GST and still `IsDefault`. AutoCount then refuses the invoice because it mixes accrual (SR) with payment basis (SV-6).
+- Fix: new `ScpLineTax` (end of `ScpInvoiceBuilder.cs`).
+  - Same order as AutoCount: Tax Exemption (debtor+item), then the debtor's TaxCode, then the item's TaxCode.
+  - It fills ONLY a line AutoCount left blank, after every other field of the row is set.
+  - Used for invoice charge rows, the extra band (tier) rows, and the correction CN lines (`ScpCreditNoteBuilder`).
+- Tested on ACCTEST with the book settings unchanged (MR2610.1679-1681):
+  - RA_36 gets SV-6 (6% = 18.00, posted to 4061-SV), SV-EB2B6 and SV-E6;
+  - MR_BK / MR_CL / MIN_36 / MR_PLO stay blank, as on V8;
+  - accounts are 5002 / 5005.
+- NOT tested: the CN path at run time (compiled only), and a book where AutoCount already fills the code (we leave that code alone).
+- Still open: an invoice whose lines end up with both SV-E6 and SV-6 will be refused by AutoCount (mixed basis). The mapping must give a debtor's Tax Exemption rows for every rental item it has.
+- 25/11: **1.5.0.16 released to S3** on the user's request (SHA 748a8d20...).
+  - Contents: ScpLineTax, plus billing modes 14/15 from 18/11; those were the only source changes since 1.5.0.15.
+  - Installed into AED_ATPNEW (local restore of the customer book) with the scratchpad installer: migrations ran, 76 rights granted to ADMIN.
+
+## 25/11 BUG found by the V8 migration replay: a lump-sum rental line is saved at 0.00 (NOT fixed)
+- `ScpInvoiceBuilder.BuildInvoice`, the charge row:
+  - It sets `dtl.Qty` and `dtl.UnitPrice`, and then, for `row.IsLumpSum`, `dtl.UOM = LUMP_SUM_UOM` ("MTH").
+  - Setting UOM fires AutoCount's `SalesDocument.UOMChanged_Detail`, which re-prices the line from `ItemUOM.Price` for that UOM.
+  - That price is empty for the rental items, so the line becomes 1 x 0.00.
+- Seen on the real AutoCount document (doc mode of `tools\v8-migration\replay`, never saved):
+  - CSSI 3664 (RentalLumpSum = Y) priced 485.44 by the plug-in, document 0.00.
+  - 4 migrated contracts use lump sum.
+- Fix (not done, needs a release): set `dtl.UOM` BEFORE Qty / UnitPrice, or set UnitPrice again after the UOM.
+  - Then re-check with `replay.exe AED_ATPNEW_REPLAY doc <ContractNo>`.
+- Same session: `BuildInvoice` costs 5-15 s per meter invoice on this PC. AutoCount spends ~150 ms per detail row; the text rows (readings, separators) are most of them. A 1,600-invoice Generate would take hours here. Measure on the customer's PC.
+
+## 26/11 V8 migration: combined .C meter with free copies per machine (mapping fix, no plug-in change)
+- The replay showed CSSI 3629 (ARENA STABIL) and CSSI 3906 (SKY ACTIVE) billing far more than October (+321.12 / +649.95). The first guess was that ATP had edited the quantity by hand. That was wrong.
+  - V8 keeps ONE meter on the .C for the whole fleet (the summed reading), but the FOC is per machine.
+  - ATP works the quantity out in Excel (`CSSI 00001936.F` "CALCULATION FOC") and keys it in.
+  - ARENA: 4 machines with 6,000 free each and 2 with none give 7,131 of 24,032.
+  - SKY ACTIVE: 10 machines with 5,000 free each and 4 with none, then a 3% rebate floored per machine, give 40,094 of 76,599.
+- Fix in the mapping (`tools\v8-migration`):
+  - `01b_load_pums.py` loads the client's "DATA PUMS OR MANUAL METER" readings per machine (Sep/Oct).
+  - 02a (`stg_split_c`) replaces such a .C meter with one meter per machine: the machine's own PUMS reading and FOC (CUSTOMER DETAIL), plus the .C's rate and rebate.
+  - It does this only when the per-machine calculation reproduces the October quantity and the summed one does not.
+  - 3 contracts qualify: 3629, 3906 and 3628. 3628 has no FOC, but its 2% rebate floored per machine gives 90,952, where floored on the sum it gives 90,950.
+- The other 10 merged contracts with per-machine FOC already have one V8 meter per machine under the .C. No change there.
+- The plug-in already floors the rebate per machine (`ScpInvoiceBuilder`, NewMoneyRules) and merges the machines into one line (MergeGroupCodeMeter COPIES).
+- Reloaded into AED_ATPNEW on 26/11: 4,978 meters, 3,320 opening readings. The new meters' opening reading is the machine's October PUMS reading.
+- Backup before the reload: `AED_ATPNEW_before_reload_20261126.bak`.
+- Go-live note: any .C meter still holding a summed reading gets no PUMS reading of its own (PUMS reads per machine). Check the remaining single .C meters before go-live.
+
+## 26/11 1.5.0.17 (NOT released, NOT committed): divide usage by N, dated meter waives, PUMS override reason, and the lump-sum 0.00 fix
+
+### Divide usage by N (meter type)
+- **Why:** Master Accounting bills the plotter CSSI 00001554 (BLESSPLUS) per A1 sheet while its meter counts A4. Staff divided by 8 by hand every month: MR2610.1577 "678 (5423/8)", then 578 x 3.00 after 100 free. The customer agreed the system should do it.
+- **Columns:**
+  - `zSCP_MeterType.UsageDivisor` decimal(18,4) NULL (NULL/0/1 = no divide);
+  - `UsageDivisorRounding` char(1) default 'R' (R half up, U up, D down).
+  - Migration `02_Update_zSCP_MeterType_v4_UsageDivisor.sql`.
+- **UI:** Meter Type form, "Divide usage by" plus "Rounding", and a "Divide By" grid column.
+- **Engine:** `ScpInvoiceBuilder.MeterUsage(ln)` is the one reading-to-usage step: raw = max(0, cur - last) is kept in `RawUsage`, then `Usage = DivideUsage(raw, N, mode)`. FOC, ladder, rebate and minimum work on Usage. With no divisor, raw is returned untouched (no rounding, same decimal scale).
+- **Wired into:**
+  - the engine and its row/line plumbing: ScpBillingRows, ScpInvoiceJobs, ScpGroupLadder;
+  - MeterCN_Form, the reading detail dialog, the invoice preview, Calculation Test (Divide step), Sample Invoice;
+  - Meter Listing (Net in billed units).
+- **Invoice text:** a "Meter Usage : 678 (5423/8)" line after the readings. "Meter Charges Usage" still means billed copies (578).
+- **Reading log:** Reading / LastReading stay raw; [Usage] = divided usage.
+- **Mapping (tools\v8-migration, 26/11):** phase 3 step 7, `phase3\04_after_1_5_0_17.sql`, adds meter type `MR_PLO_A1` (copy of MR_PLO: item MR_PLO, UsageDivisor 8, rounding R) and moves CSSI 00001554's plotter meter onto it; the other 19 plotter meters stay on MR_PLO. Run it after 1.5.0.17 is installed and after every 03b reload. Not run on AED_ATPNEW yet (only on the replay copy AED_ATPNEW_REPLAY17).
+
+### Lump-sum rental 0.00 (fixed)
+- `BuildInvoice` now sets `dtl.UOM = MTH` BEFORE Qty / UnitPrice. AutoCount's UOM change re-priced the line to the item's empty MTH price: CSSI 3664 / 3770 / 3882, RM 5,832.44 billed as 0.00.
+
+### Waive meter usage: dated entries per meter (zSCP2_MeterWaive)
+- **Why:** the customer (question 4) wants the usage to stay known, the waive to be explicit with a reason, and entered AHEAD of billing, from the meter history, when the technician tells admin. Admins forget at billing time, and then a credit note is needed.
+  - Example: billed 30/9 at 10,000; on 18/10 the technician reports 20 test prints; on 31/10 the meter reads 11,000. The invoice prints Current 11,000 / Previous 10,000 / Waive Meter Usage : 20 / Meter Charges Usage : 980.
+  - CSSI 00001833 (colour locked, technician test prints) was billed "Waive Meter Usage : 32 / 0" by hand on MR2610.0303.
+- **Table** `02_CreateTable_zSCP2_MeterWaive.sql` (RunIfTableMissing):
+  - WaiveKey, ItemMeterKey (no FK), WaiveDate, Qty (>0), Reason (required);
+  - Source METER / BILLING / CARRY, CarriedFromKey, CreatedBy / At;
+  - AppliedQty, PeriodYear / Month, InvoicedDocKey / No / At;
+  - Cancelled Y/N, CancelledBy / At, CancelReason.
+  - Entries are never deleted. A wrong one is cancelled with a reason; only OPEN entries can be cancelled.
+- **Logic:** `Classes\ScpMeterWaive.cs`, covering Add / Cancel / LoadOpen / Due / LinkToInvoice / ReleaseDeletedInvoices / CanWaive.
+- **Billing:**
+  - `ScpBillingRows.PrefillFromStaging` puts each meter's OPEN entries (not cancelled, not invoiced) dated on or before the reading date (the staged reading's date, else the period end) on the row: WaiveQty, WaiveReason, WaiveBy.
+  - Later-dated entries wait for the next billing.
+  - The engine takes `WaivedQty = min(WaiveQty, Usage)` off first, then FOC / ladder / rebate / minimum as before.
+  - **Minimum:** a waive removes copies, not a meter's minimum charge. A committed minimum and a rental waive-target do not count waived copies.
+  - **More waived than used:** the usage is waived in full and the row shows a Waive Note ("Waive 25 > usage 10: 15 stays open"). At Generate the entry that crosses the line is linked for what it gave, and its remainder becomes a new open CARRY entry for the next period.
+- **Linking:** `MeterInvoiceGenerator` (inside the stamp transaction) calls `LinkToInvoice`. A NO-CHARGE stamp links with DocKey NULL and its stamp text.
+- **Release:** `ScpBillingRows.ReconcileDeletedInvoices` calls `ScpMeterWaive.ReleaseDeletedInvoices`: the entries go back to open and their still-open CARRY children are cancelled ("Invoice X deleted: the whole waive is open again"). The IV trigger guarantees a later month is never still billed then.
+- **Entry:**
+  - Maintain Service Item > Meters, "Readings & Waives..." opens MeterReadingHistory_Form for the machine. Readings and waive entries are in one list (WAIVE-OPEN amber, billed / cancelled grey, with who / when / why / where), with **Add Waive...** (MeterWaiveEntry_Form: meter, date, copies, reason) and **Cancel Waive...** (reason required).
+  - Meter Reading's row menu has "Add waive for this meter..." (a BILLING entry; reason required) and "Readings && waives of this machine...". The Waive Qty / Reason / Note / By cells are read-only there and in the detail dialog.
+  - **Access right:** `CMD_SCP_WAIVE_METER_USAGE` "WAIVE METER USAGE", registered in PluginMain. Without it the add / cancel buttons are disabled. On AED_ATPNEW_DIV17, ADMIN had no right until the AccessRight row was granted.
+- **Invoice text:** "Waive Meter Usage : 20" between the readings (and any "Meter Usage : x (raw/N)") and FOC / "Meter Charges Usage". The reason is NOT printed, at the customer's request; it is in the entry and the history. Merged rows sum the waived copies.
+- **Log:** `zSCP2_MeterReadingLog` v5 adds WaiveQty (applied), WaiveReason, EntryRemark, BilledQty, EditedBy. The INVOICE row keeps actual usage, waived and billed. The INVOICE-DELETED audit copies them. MeterCN_Form re-runs the engine with the logged waive, so a correction CN never re-bills waived copies.
+- **Reports:**
+  - Billing History: Waived and Waive Reason (who) per invoice.
+  - Meter Listing: WaiveBK / WaiveCL / WaiveReason / WaivedBy, with Net after the waive; the .C row sums the waive.
+
+### PUMS override reason
+- `zSCP2_MeterEntry` v9: EntryRemark, PumsReading (the PUMS value kept), EditedBy, EditedAt.
+- **Typing a reading that differs from PUMS:**
+  - Meter Reading asks for the reason before saving. With no reason, the cell goes back.
+  - The detail dialog refuses OK without a remark.
+  - The PUMS value is kept in PumsReading, with an OVERRIDE log row and who.
+  - A manual reading with no PUMS value needs no reason; the remark is optional.
+- Shared rules are in `Classes\ScpMeterEntryNotes.cs`. A remark on an overridden reading cannot be emptied.
+
+### Tests (26/11) on `AED_ATPNEW_DIV17`
+- **Why not AED_ATPNEW_ACCTEST:** ACCTEST predates the migration and has no contracts. DIV17 is a restored COPY_ONLY backup of AED_ATPNEW, and the harness refuses any other book. Harness: `scratchpad\div17\Div17Check.cs`.
+- **Regression (no divisor, no waive):** 1,020 active migrated contracts, Oct 2026, the same synthetic readings, through ForContract, Recalc, Build and Fold, with the reading text. 1.5.0.16 vs final 1.5.0.17: identical on 4,412 of 4,412 lines, outside the 4 hand-changed test contracts.
+  - The only difference is CSSI 3911's printed rows in a different ORDER (same rows).
+  - Re-running 1.5.0.16 today gives that same order. The order follows SQL row order with no tie-break (pre-existing), not 1.5.0.17.
+- **/ 8 (MR_PLO_A1 on CSSI 00001554, 96,195 -> 101,618):** MR_PLO 578 x 3.00 = 1,734.00 with "Meter Usage : 678 (5423/8)", "Meter FOC Qty : 100", "Meter Charges Usage : 578". Total 2,534.00, same as MR2610.1577; saved as MR2610.1667.
+- **Lump sum, CSSI 3664:** 1.5.0.16 gives 1 MTH @ 0.00; 1.5.0.17 gives 1 MTH @ 485.44 (saved MR2610.1668).
+- **Customer example (CSSI 00000005, BK meter 19863):** waive 20 dated 18/10, readings 10,000 -> 11,000. MR2610.1672 prints 980 x 0.028 = 27.44 with "Waive Meter Usage : 20" / "Meter Charges Usage : 980", and the waive is linked to MR2610.1672 with applied 20.
+- **Late waive:** 15 dated 05/11 (after the October bill) stayed open. November (11,000 -> 11,500) MR2611.0013 billed 485 with "Waive Meter Usage : 15", linked.
+- **CSSI 3856:**
+  - 00001833 CL 285 -> 317 with a waive of 32 (15/10): MR2610.1673 CL 0.00, "Waive Meter Usage : 32".
+  - 00001834 CL 0 -> 10 with a waive of 25: MR2610.1674 waived 10, entry #4 applied 10, CARRY #5 15 open.
+  - Deleting MR2610.1674 reopened #4 and cancelled #5 (SYSTEM).
+  - Regenerating (MR2610.1675) linked #4 again, and a new CARRY #6 of 15 is open.
+- **PUMS override:** ONLINE 1,000, then typed 990. PumsReading 1,000 was kept with the remark, ADMIN, and an OVERRIDE log row.
+- **Not tested:** the screens interactively in AutoCount (compiled only): the Meter Type fields, Readings & Waives buttons, Meter Reading row menu / override prompt, and the detail dialog. Click through once before release.
+- **Not covered:**
+  - InvoiceRun_Form shows the waive (PrefillFromStaging) but has no add-waive action of its own.
+  - Inter-bill copies are the true usage (before the waive).
+- **bin\Debug** is rebuilt as 1.5.0.17; bin\Div17 is the same build.
+
+## 27/11 Rental Consolidation (NOT released, NOT committed, version still 1.5.0.17; built into bin\RC / bin\RC2, bin\Debug untouched)
+
+### Why
+- Master Accounting bills the RENTAL of a fleet of school machines by hand as ONE invoice to the district office, while each school's BK / CL copies are billed to the school:
+  - CSSI 00002136 "PPD MERSING" (serial "RENTAL", not a machine): MR2610.0003 to 3000-A0150, 26 lines "MONTHLY RENTAL (20/24) <school>" x 240.78 = 6,260.28, SV-EB2B6. Machines CSSI 00002103-00002128 (24 single contracts A0151..A0174 + CSSI 3639 with 00002117/00002118, A0150).
+  - CSSI 00002135 "ZONE C / D" (PPD SEGAMAT): MR2610.0002 to 3000-A0113, ZONE D 19 + ZONE C 15 x 131.0679 = 4,456.31. Machines CSSI 00002051-00002085 without 2053 (terminated) and 2076 (other customer), plus 00003205 (CSSI 3635). Zone per machine is recorded nowhere.
+- One contract = one debtor, so the plug-in could only bill 26 rental invoices (or, as migrated, 1 x 240.78 on the fake CSSI).
+
+### What
+- Tables (ScpMigrations_Cls, RunIfTableMissing after zSCP2_MeterWaive): `02_CreateTable_zSCP2_RentalConsol.sql` (ConsolKey, ConsolCode unique, ConsolName, DebtorCode, RefNo, BillingDay NULL, LineMode M/T, Active, Note, Created/Modified) and `02_CreateTable_zSCP2_RentalConsolItem.sql` (ConsolKey, ItemKey unique, Pos, LineText -- added beyond the approved design: what the machine's line says after "MONTHLY RENTAL (n/N)", Master Accounting's own wording; blank = the machine's own customer's name). FKs cascade from the header and from zSCP2_Item.
+- `Classes\ScpRentalConsol.cs`: data, `Annotate` (rows: ConsolKey/Name/LineText/Code/Debtor/Day/Pos on a member machine's rental + waive rows; called at the end of ScpBillingRows.Load), `Consolidate` (the LAST step of ScpInvoiceJobs.Build, after every strategy pass: moves the member machines' RENTAL and WAIVE lines into job "RC"+ConsolKey -- debtor = the consolidation's, Ref = RefNo or code, "Rental- [name]", label = name, date = BillingDay in the billed month else the first machine's own rental date; empty jobs dropped; a failure blocks the run), Validate/Save/Delete, FindGaps + GapQuestion + TickGaps ("PPD MERSING has N more machines not selected - include them?"), HistoryNameSql, CanEdit.
+- Layout: `ScpInvoiceLayout.FoldKey` -- consolidated rental/waive lines: 'M' never merge (CSSI 3639's two machines share rental group RENTAL and would fold into one line), 'T' one row per consolidation + item. `ScpInvoiceBuilder.ComposeConsolRental`: "MONTHLY RENTAL (n/N) <line text>" ('T': the consolidation name), then Model / S/N by the contract's ticks (new layout only).
+- Run list (`ScpInvoiceRun`): JobKeyOf sends a member's rental/waive row to "RC"+key; BuildItems shows it as ONE invoice (ContractNo = code, customer = the consolidation's, Detail "PPD MERSING · 26 machines of 25 contracts"); `TopUpConsolidations` in LoadRows loads every member's rental row together, on the consolidation's own billing day (a consolidation not due that day leaves the day's list); DefaultDocDate; EarlierUnbilledMonths checks every contract of the item.
+- InvoiceRun_Form: "Consolidation" column in the readings grid (designer ColRConsol), detail foot, the gap prompt before Build. MeterReadingIntegration_Form: the same prompt over its visible rows.
+- Billing History: "Billed To" and "Consolidation" columns.
+- New module Service & Contract > Rental Consolidation (MenuOrder 230): `RentalConsolLst_Form` (list) + `RentalConsolEdit_Form` (header, pick a contract + tick machines, members with Pos / line text / Remove / Up / Down, Save validates, rule-8 dirty prompt). Rights: RENTAL CONSOLIDATION SHOW (CMD_SHOW_SCP_RENTAL_CONSOL, menu) / RENTAL CONSOLIDATION EDIT (CMD_EDIT_SCP_RENTAL_CONSOL; without it the editor is read-only). Grant them to ADMIN after install (AccessRight rows), as with WAIVE METER USAGE.
+- Checked, no change needed: per-line Dept/Proj come from each line's ContractKey; ScpLineTax uses the invoice debtor; stamps are per meter, so deleting the invoice releases every machine; zSCP2_ContractSnapshot writes one row per contract on the invoice (25 for PPD MERSING); Bulk Email reads IV.DebtorCode; MeterCN_Form takes the invoice's debtor.
+
+### Migration (tools\v8-migration)
+- `phase3\05_rental_consolidation.sql` (-v BOOK, DB_NAME guard, tables check, idempotent, stops unless Tax Exemption gives SV-EB2B6): RA_24 240.78 from 1/3/2025 x 24 on the 26 Mersing machines, RA_36 131.0679 from 1/2/2025 x 36 on the 34 Segamat machines (accrual), fake contracts CSSI 00002136 / 00002135 inactive, consolidations "CSSI 00002136" PPD MERSING (A0150, Ref PDPMDG.IP.400-6/2/2, day 20, M, Master Accounting's line texts) and "CSSI 00002135" PPD SEGAMAT (ZONE C & D) (A0113, Ref PPDSGMT.SP.400-5/8/6, day 20, T). Re-run after every 03b reload. NOT run on AED_ATPNEW.
+- Replay: `REPLAY_TAG=rc` -> rprc_* / rprcd_*; contracts sharing a consolidation are billed in one Build; the consolidated invoice is kept under -ConsolKey / ContractNo = code (`inv.Consol`). cmp.sql replaces the fake contract of the same number by the consolidation. compare.py `--prefix --doc-prefix --answers=consol`, `consol_report.py`.
+
+### Result (AED_ATPNEW_REPLAYRC = COPY_ONLY of REPLAY17 + tables + 05)
+- 1,107 same / 32 explained / 0 open (1.5.0.17: 1,105 / 34 / 0). PPD MERSING: 1 invoice, 26 x 240.78 = 6,260.28, RA_24, SV-EB2B6, 5005, A0150 (Master Accounting 6,260.28). PPD SEGAMAT: 1 line 34 x 131.0679 = 4,456.31 (Master Accounting 4,456.31 on 2 zone lines). No other contract changed; the 59 member contracts unchanged. CSSI 00003208 relabelled V8_RENEWAL_PRICE (-20: Master Accounting edited the rental line to the renewal price 150, every master still says 130) -- not a consolidation, not changed.
+- Saved / deleted on the copy (scratchpad rc\test\consoltest.exe, final build bin\RC): MR2610.1668 (and MR2610.1667 in the first run) -- 26 stamps, 25 snapshots, history shows PPD MERSING; delete released all 26 machines (Ready again). Inactive member / expired member contract: 25 lines 6,019.50. Item-level expiry follows INCLUDE_EXPIRED_ITEMS (yes in this book -> still billed). Validate refused each bad case; a waive-by-target member made Build refuse the rental-only run. The test's leftover staged October entries (26, uninvoiced) were deleted so the copy matches the replay again.
+
+### Open
+- Master Accounting has already created future rental invoices (MR2611/2612.0002/0003 are in AED_ATPNEW; it goes to MR2702 / MR2801). Decide the first month the plug-in bills these rentals, or they are billed twice.
+- Segamat zones (two lines in Master Accounting), the 131.0679 unit price, billing day 20, CSSI 00003208's renewal: ask the customer / Jean.
+- n/N prints (21/24) where Master Accounting has (20/24): the known +1 (RentalMonthNo falls back to today when the rental row has no staged date). Not fixed. A deleted invoice leaves its staged MeterEntry rows, after which the same rental prints (20/24).
+- Data: CSSI 00002115 BK rate 100 (Excel 0.0271), CSSI 00002112 CL rate 0 (Excel 0.339) -- not changed.
+- Not tested: the new screens interactively in AutoCount (compiled only).
+
+### Business-logic review (Explore agent, standing rule 4) -- findings and what was done
+- HIGH, fixed: a consolidated invoice generated in its own run (its own billing day -- the normal case) has none of the machines' copies, so a waive by target would not fire and a COMMIT-MIN rule would be topped up on a rental-only job (and left behind on the school's invoice after the move). Now: Validate refuses a machine whose rent depends on its copies (waive meter with target / partial threshold, contract WAIVE-TARGET / COMMIT-MIN rule), a group machine, a contract with a group / contract-scoped waive, and an inter-billed contract; and Build refuses the run (`ConsolNeedsCopies`) when such a machine's copies are not in it.
+- HIGH, fixed: `Annotate` swallowed every error (a timeout would have billed every rent to its own school, silently). Only a book without the tables now means "no consolidations"; other errors stop the load.
+- MEDIUM, fixed: 'T' one total line -- SubTotal is now set to the members' rents added up (an average price would not multiply back); Validate requires one department / project across the members for 'T'.
+- MEDIUM, fixed: `TopUpConsolidations` now applies the Inter-Billing exclusion like LoadRows (`ScpInvoiceRun.InterBillExclusion`).
+- MEDIUM, fixed: a consolidation deactivated / deleted after the list was loaded stops the run ("Refresh") instead of quietly billing the rents to the schools.
+- LOW, fixed: FindGaps' "not on this list" now asks ScpBillingRows.Load (inactive, expiry setting, prepaid rental not due, inter-billing all respected); DefaultDocDate skips invoiced rows; Save's update path really detects a deleted header; Note <= 500 checked; Billing History matches the consolidation's own description exactly; two raw NUL characters (written by a tool into '\0') replaced.
+- LOW, fixed (pre-existing): InvoiceRun_Form.ShowDetail overwrote every footer with "Everything this invoice needs is here" when there was no same-serial warning.
+- Not changed (by design / noted): in the Meter Invoice Run a consolidation is one list item, so the gap question only appears when a member is due but not on the list (or in Meter Reading Integration, which ticks machines); deleting a consolidated invoice is blocked while any member contract has a later month invoiced (per contract, like every invoice); EarlierUnbilledMonths checks every member contract; waives print after all rentals (SortForPrint); the Billing History "Amount" of a member is the whole consolidated invoice.
+
+## 27/11 Renew: the same contract with new rental terms (NOT released, NOT committed, version still 1.5.0.17; built into bin\RN, bin\RC / bin\Debug untouched)
+
+### Why
+- The user: "The current system supports changing a machine, but it does not support renewing the same contract. I can add a button that appears when a contract has expired, and the previous data will still be kept on record. The better way is to create a new contract, but this would at least support this rare scenario."
+- The case: CSSI 00003208 (BEEANTAH, 3000-B0025, S/N 2KF01014, RAKHL/034).
+  - Every master (Master Accounting setup, client Excel CUSTOMER DETAIL row 1974, Jean) says RA-36 x 130, 1/10/2023 - 30/9/2026, in advance.
+  - Master Accounting's October invoice MR2610.1033 bills RA-60MTH "MONTHLY RENTAL (1/60)" 150.00 SV-6, typed over the machine's RA-36 meter line by hand.
+  - The plug-in replay billed RA_36 "(36/36) NOV 2026" 130 (-20, V8_RENEWAL_PRICE).
+
+### What
+- **Table** `SQL\02_CreateTable_zSCP2_ContractRenewal.sql` (ScpMigrations_Cls, RunIfTableMissing after zSCP2_RentalConsolItem).
+  - One row per renewal per meter (RenewalId groups a renewal).
+  - It holds old/new meter type, rate (+ the old minimum), N, start, rental basis, machine expiry, contract expiry and Ref No, plus LastBilledPeriod / PaidUpTo, Reactivated, Remark, RenewedBy / At.
+  - Old* are the stored values (0 / NULL = the meter used the term / the machine's start).
+  - If no machine row is written, one contract-level row (ItemKey NULL) is written instead.
+  - No FKs (audit precedent).
+- **Logic** `Classes\ScpContractRenewal.cs`: State (the button), Load (+ defaults), Check, Preview, Apply, History.
+  - Also written: zSCP2_ContractAudit rows, source RENEWAL (new ScpContractAudit.SOURCE_RENEWAL), ChangeSetId = RenewalId. A new WriteRow overload takes the user, because a tool has no session.
+- **Button:** zSCP2_Contract_Form adds a ribbon group "Renewal" in code (AddRenewButtons; the Designer is not touched).
+  - "Renew..." shows when the saved contract has expired (expiry < today, or auto-retired), or when a rental meter of an active machine has n >= N this month (n as the invoice counts it, in advance one month ahead).
+  - It also needs the new right **RENEW CONTRACT** (`CMD_SCP_RENEW_CONTRACT`, registered in PluginMain). Grant it to ADMIN after install (AccessRight row), like WAIVE METER USAGE. The copy REPLAYRN has it.
+  - "Renewal History" shows once the contract has renewal rows.
+  - After a renewal the form reloads, and `_savedOk` is set.
+- **Dialog** `ContractRenew_Form` (triple):
+  - Grid: one row per rental meter (and per machine without one; only those with rental are ticked by default). Columns: old type / price / N / start / end; billed up to (stamp); new type (SearchLookUp of rental types), price, N, start; new end; machine expiry after.
+  - Changing N on RA_36 suggests RA_60 (SuggestMeterType).
+  - Fields: new contract expiry (default = latest start + N months - 1 day, with a "=" button), new Ref No (optional), remark.
+  - Preview invoice month, "Check & Preview", Renew (confirms with the preview + warnings), and the history grid. Read-only = history only.
+  - Rule 8 dirty prompt.
+- **Billing hook:** `ScpBillingRows.Load` / `ForContract` have new overloads with `Action<DataTable> beforeBasis`, called just before ApplyRentalBasis. With null they behave exactly as before; only the preview uses them.
+  - The preview patches the new terms into the loaded rows: type, name, item, price, MinCharges 0, start, N, and each row's EffExpiry / IsExpired.
+  - It then runs PrefillFromStaging, AutoFillFlatMeters, Build, Fold and the invoice's own text (ComposeLineDescription is now internal).
+  - So accrual / in advance, the counter and the last month come out as the invoice will.
+- **In place:** the rental meter keeps its ItemMeterKey. Apply changes MeterTypeCode, Description (only when the type changes; it becomes the new type's), ChargesRate, MinimumCharges = 0, RentalMonths and RentalStartDate.
+  - Ticked machines that have their own expiry get the new expiry.
+  - Ref No follows where the machine's was blank or equal to the contract's.
+  - Contract: expiry, Ref No (if given), Modified / ModifiedBy. Inactive is undone when InactiveReason = "Expired (auto)". A contract made inactive by hand stays inactive, with a warning.
+  - The contract start is NOT changed, because October's BK / CL must still bill.
+- **Is MeterTypeCode safe to change in place?** Checked:
+  - It is an FK to zSCP_MeterType (the new type must exist).
+  - UQ_zSCP2_ItemMeter_Machine (ItemKey, MeterTypeCode, MachineSerialNo) refuses a second meter of the type, so Check refuses it first, also within one request.
+  - zSCP2_MeterEntry / MeterWaive / ItemMeterPrice / MeterTrans hang off ItemMeterKey. MeterTrans keeps its own copy of the code as billed, and MeterCN_Form joins on that copy, so old invoices correct as they were.
+  - n/N restarts from the new start.
+  - In advance: RentalFromN/ToN, the two-month catch-up (billedBefore stays true, because the old stamps stay) and the last month not billed all come from ApplyRentalBasis unchanged.
+- **Refused:**
+  - a new start inside a month already paid: the last stamped period with the copies; the month AFTER it in advance, since a prepaid invoice already paid next month;
+  - a type that is not a rental (flat, rental code RA... / ...RENTAL, not MIN / COMMIT / waive), missing, inactive or without an invoice item;
+  - price <= 0, N not in 1..600, no start;
+  - an expiry before a start, or one already over (the auto-retire would retire it again);
+  - a change since the dialog opened. Apply re-reads the contract (incl. InactiveReason), the ticked machines and meters WITH (UPDLOCK, HOLDLOCK), and the stamps.
+- **Warned:**
+  - months nobody bills (in advance: a start no later than the next invoice's period);
+  - a start inside the old term;
+  - a gap after what was paid;
+  - with the copies, an invoice before the start (bills the new price, prints (1/N));
+  - term end != contract expiry;
+  - the tax code changing between the old and new rental item for this customer (Tax Exemption);
+  - free months left on the meter;
+  - the rental waive meter's fixed amount vs the new rent;
+  - a contract RENTAL-FREE-N rule (it counts from the rental start, so the free months would come again);
+  - unticked machines that stop (own expiry) or go on at the old terms (follow the contract);
+  - a machine's own expiry shortened;
+  - no plug-in invoice yet (the check cannot see Master Accounting's bills).
+
+### Migration (tools\v8-migration)
+- `phase3\Renewals.cs` -> `renewals.exe BOOK [--apply]` is phase 3 step 9 ("06_renewals"). It calls ScpContractRenewal (Load, Check, Apply) and prints the check and the preview.
+  - Guards as in 04 / 05.
+  - Idempotent ("already renewed to these terms").
+  - It stops on a meter that has neither the old nor the new terms.
+- The list is CSSI 00003208 only: RA_36 x 130 (36) -> RA_60 x 150 (60) from 1/11/2026, expiry 31/10/2031, Ref No unchanged, previewed on the October invoice. **PROVISIONAL until Jean confirms.** Re-run after every 03b reload.
+- **NOT run on AED_ATPNEW.**
+
+### Result (AED_ATPNEW_REPLAYRN = COPY_ONLY of REPLAYRC + the table + step 9)
+- Replay `REPLAY_TAG=rn` -> rprn_* / rprnd_*: 1,108 same / 31 explained / 0 open (REPLAYRC: 1,107 / 32 / 0). Only CSSI 00003208 changed: 242.53 -> 262.53 = MR2610.1033.
+  - Fast and the AutoCount document both give RA_60 "MONTHLY RENTAL (1/60) NOV 2026" 150.00 SV-6 5005, BK 671 x 0.03 = 20.13, CL 231 x 0.40 = 92.40.
+- Report: `reports\POC对答案-2026-10-20261127-renew.xlsx/.md` (`compare.py ... --answers=renew`, `renew_report.py`).
+- Tests (`replay\RenewTest.cs`, renewtest.exe, REPLAYRN only):
+  - Button rules: 00003208 shown (39/36), then hidden after the renewal with history shown. 3743 (with copies, 36/36) shown, 3907 (in advance, 12/12) shown, 3850 (expired 14/11) shown. 00000029, 3761 and 3932 (no rental) hidden.
+  - Right: without the AccessRight row hidden; with it shown.
+  - Overlap with test stamps:
+    - with copies, Oct stamped: start Oct refused, Nov OK, Jan 2027 OK with the gap warning;
+    - in advance, Oct stamped: start Nov refused (that invoice paid Nov), Dec OK;
+    - a stamp arriving after the dialog opened: Apply refused, the meter unchanged, no row written.
+  - Auto-retired CSSI 3743 renewed: active again, 2 rows, 16 audit rows; then put back exactly.
+  - The review's warnings, with a temporary RENTAL-FREE-N rule.
+  - Real document (`renewtest.exe doc`, with the eval-licence counter loop on the copy): MR2610.1669 saved.
+    - Lines: RA_60 "MONTHLY RENTAL (1/60) NOV 2026" 150.00 SV-6 9.00 5005, MR_BK 20.13, MR_CL 92.40 (= MR2610.1033).
+    - Records: 3 stamps, 3 meter trans (the rental row's type RA_60), 3 log rows, 1 snapshot.
+    - A second renewal against the real stamps: a start of 1/11/2026 was refused (the Oct invoice paid Nov in advance); 1/12/2026 was allowed.
+    - Deleted: stamps, meter trans and the Oct stamp were all released, and the 3 staged rows it left were removed.
+- The second full replay once refused the PPD MERSING batch ("rental consolidations could not be applied"; a transient DB error, which the consolidation guard turns into a stop). Re-running that batch gave the RC totals (1,633 invoices / 4,096 lines / 121 errors). Not Renew-related.
+- **n/N +1 (not fixed, by instruction):** the PRINTED accrual rental lines still read one month ahead when October is replayed in November: 734 lines on 168 contracts / consolidated invoices, the same as the rprc run.
+  - compare.py's n/N check reads the meter name, which is right, so it never counted them; renew_report.py counts the printed lines.
+  - Prepaid lines are right.
+
+### The other candidates (none is a Renew case; not applied)
+- **3938 (RENEWED_LATER):** no rental, same rates. Master Accounting re-dated machine 00003332 to the new term 1/12/2026 - 30/11/2031 and still bills it at 0.025 / 0.35. The Excel start is 1/1/2025.
+  - Fix the migration start: contract / 00003332 from 1/1/2025, and 00003556 (new) from 1/12/2026. Ask Jean.
+- **3761 (TERMS_CHANGED):** a new contract from 1/10/2026, not a renewal. Master Accounting bills 200 - 80 (RA-MONTH(W)) = 120 = Excel. The (W) meter was migrated as a +80 rental.
+  - Fix in the mapping: a waive of 80, or one rental at 120.
+- **00001817 (TERMS_CHANGED):** RA_60 x 30 from 11/2024 (25/60, running). RA-MONTH(W)-24M was migrated as a +30 rental. Master Accounting still waived month 25 (-30).
+  - Fix the mapping: a waive for the first 24 months. Ask Jean about month 25.
+- **3712 (TERMS_CHANGED):** the rentals match. October's CL had no 3% rebate, while the setup and Excel now say 3%. These are copy terms, not rental.
+
+### Open
+- Jean to confirm 00003208's new terms, especially the start 1/11/2026 (in advance) and any new Ref No / agreement.
+- The new screens have not been clicked through in AutoCount (compiled only; the logic was exercised by renewals.exe and renewtest.exe).
+- Grant RENEW CONTRACT after install.
+
+### Independent review (subagent, standing rule 4): findings and what was done
+- HIGH, fixed (warning): a contract RENTAL-FREE-N rule counts from the rental start, so a renewal would grant the free months again.
+- MEDIUM, fixed (warnings):
+  - the rental waive meter's fixed amount vs the new rent;
+  - in advance, a start no later than the next invoice's period loses month(s) nobody bills;
+  - a start inside the old term (Renew can be opened in month N, or N-1 in advance; the defaults start after the old term);
+  - unticked machines that stop billing (own expiry) or go on at the old terms.
+- LOW, fixed:
+  - the term end is counted from the 1st of the start month (a 15th start no longer bills a 61st month);
+  - audit rows carry the user given to Apply (the tool's "MIGRATION");
+  - the renewal row keeps the meter's stored N / start;
+  - a contract-level row is written when no machine row is;
+  - Apply re-reads the ticked machines and the InactiveReason;
+  - two meters renewed onto one type are refused in Check;
+  - the type picker / Check accept only rental codes (not MIN / COMMIT);
+  - the preview checks each renewed machine's own charge on a merged line;
+  - the form sets `_savedOk`;
+  - `Modified` is stamped;
+  - a new expiry already over is refused.
+- Not changed:
+  - ScpContractAudit.WriteRow still never throws (house rule: audit must not block a save; the renewal rows themselves are written inside the transaction and do throw);
+  - ReadType reads unlocked tables on its own connection (no deadlock).
+- The copy REPLAYRN was rebuilt from the backup and everything was re-run with the final build.
+- Found afterwards, by loading the screens offscreen on the copy (a real AutoCount session, nothing saved): the contract screen shows "Renew..." for CSSI 3907 and only "Renewal History" for 00003208, and the dialog loads, previews and renders.
+  - The 3907 preview showed a gap. A prepaid contract renewed BEFORE its old term's last month is billed, with no plug-in bill yet, would leave that month (DEC 2026) to neither term: the meter has one set of terms, and the default start comes after the old term.
+  - Now warned ("will NOT be billed by either term ... renew after the invoice that bills the old term's last month, or start the new term in DEC 2026"). This is a Check-only change after the replay; billing is unchanged.
+  - 31/31 rule checks pass.
+
+## 27/11 Replay pack fix: CSSI 00000601 (tools only, no plug-in change)
+- `stg_replay.prev_reading` (the replay's previous reading) is the last reading in the V8 data block of the October invoice line (02a `blk_last`). A line V8 billed at 0.00 carries no block.
+  - CSSI 00000601 (3000-M0027) BK on MR2610.0775: 812 copies under its FOC of 1,000, so 0.00 and no block. The replay billed from InitialReading 96: 75,114 - 96 - 1,000 = 2,072.50.
+  - It was the only one of 2,938 BK/CL rows with an October invoice whose prev_reading was NULL.
+- Fix (02b, the stg_replay batch only; the go-live opening readings are not touched): a METERED meter without a block falls back to the reading V8 billed on the invoice before October -- the meter's latest meter trans that is not cancelled, linked to an invoice that is not cancelled and dated before 1/10/2026, ordered by TRY_CAST date then key. 00000601: 74,302 on MR2609.0917 (25/9/2026). New columns `prev_src` (BLOCK / V8_TRANS) and `prev_inv`.
+  - Only that batch of 02b was run; against a copy of the old table exactly one row changed.
+- compare.py: the FIRST_READING text was wrong (Master Accounting never treated it as a first reading). The label is renamed `REPLAY_NO_PREV` with a correct text. It is kept because an earlier run (`--before=rprn_`) still billed from the initial reading and is classified with it; the current pack has no such row.
+- Re-run (AED_ATPNEW_REPLAYRM before the Replace Machine changes, plug-in bin\RN, `rprm0_*`): **1,109 same / 30 explained / 0 open** (rprn_: 1,108 / 31 / 0). Only 00000601 changed: 2,192.50 -> 120.00 = MR2610.0775 (RA_36 120 + BK 0 + CL 0). Line level: the only other difference is contract key 5683 printing the same 4 lines in another order (the known SQL order with no tie-break).
+
+## 27/11 Replace Machine (NOT released, NOT committed, version still 1.5.0.17; built into bin\RM, bin\RN / bin\RC / bin\Debug untouched)
+
+### Why
+- Swapping a machine detached the old one: zSCP2_Contract_Form sets ContractKey = NULL for a machine no longer in the grid (the inline orphan lookup / Detach), so it vanished from the contract with its readings, invoices and Billing History.
+- The real case: CSSI 00001292 (WSR01810, iR-ADV C3530, 3000-B0025, RAJAN/288) replaced on 19/6/2026 by CSSI 00003208 (2KF01014, iR-ADV C5535i, RAKHL/034). Master Accounting: MR2606.0923 (A/WSR01810, final reading 19/06, 34/36), MR2607.1227 (A/2KF01014, previous 18/06 : 3, 35/36), MR2608.1347 (36/36). Rental 130 x 36 from 1/10/2023, prepaid.
+
+### What
+- **Columns** (`SQL\02_Update_zSCP2_Item_v15_Replace.sql`, ScpMigrations_Cls after v14): zSCP2_Item.InactiveDate, InactiveReason (on the old machine), ReplacesItemKey, ReplacedDate, ReplaceFromPeriod (on the new one: yyyymm of its first billing period, decided at the replace; the file backfills a link without it), filtered unique index on ReplacesItemKey. No FK (self-reference cannot SET NULL; the link is history).
+- **Logic** `Classes\ScpMachineReplace.cs`: Load (the old machine + its meters, last billed period, consolidation, last readings), Check (errors / warnings / the plan in words), Apply (one transaction), RecordPast (the migration), Links / OldText / NewText (the grid), LiveItemSql / WindowSql (the billing rule), AllReplacements / PredecessorsOf, ContractlessMachines.
+- **Apply** (re-reads the contract, the old machine, its successor and its stamps WITH (UPDLOCK, HOLDLOCK); a change since the dialog opened refuses):
+  - the new machine: a NEW CSSI (number typed, or the next SI number) or an EXISTING contract-less machine with no history (no readings / stamps; its unused meters are replaced). Every zSCP2_Item column is taken from the old machine except its own facts (number, serial, model, description, department, grade, notes, purchase, PM history) and the link: line label, bill / merge groups, DO / branch / address, dates, billing day, agent, area, term, contract type, machine mode, Ref No (or a new one). Department A/<new serial> when the old one followed A/<serial> and that department exists.
+  - right below the old machine (Pos renumbered).
+  - every meter of the old machine copied (dynamic column list: type, role, rate, minimum, FOC, rebate, ladder, rental start, N, basis, waive terms, commit scope, tier mode) + its own tiers (zSCP2_ItemMeterPrice); a read meter starts from the NEW machine's initial reading and gets an opening zSCP_MeterTrans row dated the replace date ("Initial reading -- replaces CSSI x"), so the next invoice prints it as the previous reading.
+  - the old machine: Inactive = Y, InactiveDate = the replace date, InactiveReason = "Replaced by CSSI x". Its ServiceExpiryDate is NOT changed (in advance its last month would then bill no rental).
+  - ownership history: the old one's open row ends on the replace date, the new one gets a row.
+  - Rental Consolidation: the member row's ItemKey becomes the new machine (LineText and Pos kept).
+  - audit (zSCP2_ContractAudit, source REPLACE, one ChangeSetId): Inactive / InactiveDate / InactiveReason / ReplacedBy on the old machine, CREATED or ATTACHED / ReplacesItemKey / ReplacedDate / RentalConsolMember / ReplaceRemark on the new one.
+- **Refused** (Check, again in Apply): contract inactive; a contract / machine billed through Inter-Billing from another book; the old machine inactive, a group machine, a multi-unit CSSI, already replaced; no date; a date before the machine started, more than a year ahead; the old machine already invoiced for a LATER period; a machine that itself replaced another one, with a date that would end it before its own first period; the new machine in a contract / inactive / with history / already a replacement / still a member of a consolidation; a new CSSI number that exists; an item code not in the book; no serial, the old serial, or a serial on another active machine (PUMS matches by serial); negative initial readings; a member of a consolidation without a rental meter. **Warned:** a date after the billing day (the final copies go on the next period's invoice); a staged / locked reading of the last period dated before the swap; an existing machine owned by another customer; a date in the future; the old machine's last-period invoice already made (copies after its reading are not billed by either machine); a date after the old expiry; free rental months left (carried); open waive entries staying on the old machine; no initial readings; no department; the rental term over by the next month.
+- **Which period is whose:** the old machine bills every period before the new machine's first (`ReplaceFromPeriod`). That is the month after the replace date's month when the date is on or before the old machine's billing day (that month's invoice still carries its final reading: 19/6 with day 28 -> old JUN, new JUL, as Master Accounting billed it), else one month later (that month's invoice went out before the swap, so the final copies and that period's rental go on the next one: 19/6 with day 1 -> old JUL, new AUG). Found by the review: the plain month rule lost the copies between an early billing day and the swap.
+- **The billing rule** (one place, used by every load):
+  - `WindowSql` is ANDed into `ScpBillingRows.Load` whatever the caller's inactive filter (ForContract uses "1=1"): a replacing machine is not billed before its first period; a replaced machine not from that period on while the two are in the same contract -- even if someone makes it active again. The pair never bills the same period twice. (Scoped to the same contract: an old machine moved to another contract bills there.)
+  - `LiveItemSql` replaces "i.Inactive='N'" in the screens' filters: a replaced machine is live for every period before its successor's first (its last one included). Used in ScpInvoiceRun.LoadRows (and TopUpConsolidations through it), ScpRentalConsol.FindGaps, ScpInterBillBoard, MeterReadingIntegration_Form (load, day counts, month overview, the overdue notice), ScpBillingSequence ("unfinished" months), ScpAutoFetchService (billing-day check). `...At` variants take a period expression.
+  - The PUMS auto-fetch never fetches a replaced machine (`NotReplacedSql`): its final reading is the one taken at the swap and keyed by a person; a later PUMS value (the machine at the warehouse or its next customer) would overwrite and lock it.
+  - In advance: `ApplyRentalBasis` treats a replacement as billed before (row column IsReplacement) when its predecessor (same contract) had its RENTAL invoiced for the previous period (`ReplacementsPaidBefore`), so its first rental is ONE month; without it the "joined late" catch-up billed two months. When the predecessor's rental of that period was not invoiced (its last month in advance, a swap recorded before the plug-in billed it) the usual rule applies.
+  - n/N carries on because the rental meter's RentalStartDate / N are copied.
+- **Rental Consolidation:** `Annotate` gives a member's predecessor the member's consolidation, and `Consolidate` its line text and position, so the replaced machine's last-month rental still goes on the consolidated invoice in its place; TopUpConsolidations and FindGaps count the predecessor too; Validate refuses a replaced machine as a member (its successor is). Apply moves the membership inside its transaction.
+- **Strategy rules:** a contract rule scoped to the old machine (zSCP2_ContractStrategyRule.ServiceItemKeys -- in this book 13 single-machine WAIVE-TARGET rules) gets the new machine's key too (the old key stays for its last period), audited; without it the new machine lost its waive / minimum from its first month.
+- **Renew:** ScpContractRenewal.Load leaves a replaced machine out (history), and a replacing machine's rental meter with no stamps of its own counts the RENTAL stamps of the machine it replaced (paid-up month for the overlap rule). State already skipped inactive machines.
+- **Contract screen** (zSCP2_Contract_Form): "Replace Machine..." button on the machine grid's bar (designer, after Meters & Pricing), enabled on a saved contract with the new right **REPLACE MACHINE** (`CMD_SCP_REPLACE_MACHINE`, registered in PluginMain). It needs the contract saved (no unsaved changes), opens `ReplaceMachine_Form` and reloads afterwards (`_savedOk`). Grid column "Replaced / Replaces"; RowStyle: the replaced machine grey (230,230,230 / text 120,120,120), the replacing one light blue (225,240,255 / text 13,71,161). The replaced machine's row is not edited in the grid; Delete refuses a machine of a pair (also from the Service Item list); Detach warns. A contract screen opened before a replacement (or another window) cannot save over it (`SaveConflict` in the save transaction: an unknown replacing machine, or a replaced machine saved as active -> "close and open it again", nothing saved). Grant REPLACE MACHINE to ADMIN after install (AccessRight row), like RENEW CONTRACT.
+- **Dialog** `ReplaceMachine_Form` (triple): old machine facts; replace date; new machine (radio: new / existing contract-less, SearchLookUpEdit for both the machine and the Item Code); new CSSI No (blank = next), serial, description, Ref No; grid of the meters carried over with "New: Initial Reading" (only read meters editable, must-fill colour); remark; Check & Preview (the plan, warnings, errors); Replace (confirms with the plan); rule-8 dirty prompt.
+- **History stays on the old machine:** nothing is moved; it keeps its meters, readings, stamps and invoices. The IV trigger still blocks deleting an earlier month while a later one of the contract is invoiced.
+
+### Migration (tools\v8-migration)
+- Phase 3 step 10 `phase3\Replacements.cs` -> `replacements.exe BOOK [--apply]` ("07_replacements"): ScpMachineReplace.RecordPast creates the old machine INACTIVE in the new machine's contract, right above it, with its V8 terms (each V8 meter type mapped as 02a mapped the same type on the new machine) and its last billed V8 readings as readings, and links it. The new machine's meters are not touched. Guards as 04 / 05 / 06; idempotent; stops on a V8 meter type the new machine lacks.
+- The list is ONE pair until the user reviews the swap list: CSSI 00001292 -> 00003208 on 19/6/2026 (BK 0.03 / CL 0.40 / RA_36 130 from 1/10/2023 x 36, prepaid; last V8 readings 12,274 / 8,209 on 19/06/2026, MR2606.0923). **NOT run on AED_ATPNEW.** Re-run after every 03b reload.
+- Swap list `reports\换机清单-20261127.xlsx` (read-only analysis; agent): 417 pairs: 314 high / 96 medium / 7 low (rules in its sheet 方法; evidence per pair: Master Accounting exchange records `stockexchange` (255 with serials, read-only), rental n/N continuing across the two serials, the invoice DeptNo switching serial with no overlap, a DO of the new serial, same Ref / Agreement / start+expiry / branch, Jean's Proposed_Contract_CSSI). Both known pairs are high (00001292 -> 00003208 19/06/2026; Segamat 00002053 -> 00003205 18/06/2026, the only pair whose new machine is in a consolidation). 152 new machines were not migrated (older swaps, the new machine since inactive); 36 chains; 33 "new agreement" cases on a reference sheet, not counted.
+  - **31 old machines that were swapped out were migrated as ACTIVE machines** (28 high); 20 sit in the same AutoCount contract as their replacement; 29 are still active in Master Accounting (only the client Excel says TERMINATED). They may bill next to their replacement. To review with Jean before any wide apply.
+
+### Result (AED_ATPNEW_REPLAYRM = COPY_ONLY of REPLAYRN + v15 columns + REPLACE MACHINE for ADMIN + step 10)
+- Replay `REPLAY_TAG=rm` (final bin\RM, after the review fixes) -> `rprm_*` / `rprmd_*`: **1,109 same / 30 explained / 0 open**, identical to the run before the feature (`rprm0_*`): 0 contracts changed, 1,633 invoices / 4,096 lines, every line and meter identical. (CSSI 3643 prints its two RA_24 / two MR_BK lines in either order between runs -- the known SQL order with no tie-break; same amounts.)
+- The old machine 00001292 has no meter rows in October. CSSI 00003208: fast and the AutoCount document 262.53 = MR2610.1033 (RA_60 (1/60) NOV 2026 150.00 SV-6 5005, BK 20.13, CL 92.40).
+- Report: `reports\POC对答案-2026-10-20261127-replace.xlsx/.md` (`compare.py fast --prefix=rprm_ --doc-prefix=rprmd_ --before=rprm0_ --before-doc=rprnd_ --answers=replace --suffix=-replace --report`, `replace_report.py`). n/N +1 unchanged: 734 accrual lines on 168 contracts.
+
+### Tests (replay\ReplaceTest.cs, replacetest.exe, REPLAYRM only; the copy restored from its backup afterwards)
+- **pair** (the migrated pair, read-only): one link; the old machine inactive from 19/06/2026, Pos right above. Month by month through ForContract, the Meter Invoice Run (LoadRows), Meter Reading (Load with its filter) and the PUMS fetch rule: June only the old machine (rental 34/36 JUL 2026 = MR2606.0923), July / October / November only the new one. Renew: hidden, history kept, the replaced machine not offered. Refused: the inactive old machine; the new machine inside its own first month; the old serial; a serial on another active machine; an existing CSSI number; a date before the start. A later replacement of 00003208 (01/12/2026) checks fine (Dec bills 3/60 old, Jan 4/60 new). The billing day decides: CSSI 00000614 (day 1) swapped 19/12/2026 -> old machine's last period JAN 2027, new from FEB 2027; swapped 1/12/2026 -> DEC 2026 last.
+- **mid** (with the eval-licence counter loop): an existing contract-less test machine CSSI TESTRM-0001 replaces CSSI 00000038 (prepaid RA_60 150 from 1/2/2023, BK FOC 2,000) on 15/11/2026 through Apply: old inactive, new right below with the link; Ref No / start / expiry / branch / groups carried; the 3 meters identical (type, rate, minimum, FOC, rebate, ladder, rental start, N, basis); opening readings BK 5 / CL 2 on 15/11/2026; 9 audit rows (incl. ReplaceFromPeriod 202612). November: only the old machine everywhere; REAL invoice MR2611.0013 saved: RA_60 "(47/60) DEC 2026" 150.00, BK 2,500 - 2,000 = 500 x 0.03 = 15.00 ("Current Meter Reading (15/11/2026)"), CL 40 x 0.45 = 18.00; the old machine's 3 meters stamped. December: only the new machine; rental 48/60 JAN 2027 due ONE month (previous month billed, the new meter never billed -- the old rule's two-month catch-up); BK previous = 5 (15/11/2026); 150.00 + 21.00 + 13.50 = 184.50. Replacing the new machine again in November: refused. A stamp after the dialog opened: Apply refused, nothing written. Deleting MR2611.0013: invoice, stamps and billed readings gone, November reloads as unbilled with the old machine due.
+- **accrual**: a NEW CSSI with a typed number (CSSI TESTRM-0003) replaces CSSI 00000005 (accrual RA_60 100 from 1/9/2023, billing day 23) on 10/11/2026: November only the old machine "MONTHLY RENTAL (39/60)" 100.00, December only the new one "(40/60)" 100.00. A test WAIVE-TARGET rule scoped to the old machine names both machines afterwards (the plan says so).
+- **consol** (throw-away): a new test machine CSSI TESTRM-0002 replaces CSSI 00003205 (PPD SEGAMAT) on 15/10/2026: the member row now the new machine, Pos and line text kept. CSSI 3635 bills on day 1, so the old machine's last period is NOV: October and November consolidated 34 machines 4,456.31 with the old machine printed in its member position (3rd), no rental on the school's own invoice; December 34 machines 4,456.31 with the new one.
+- **form** (offscreen, real AutoCount session): CSSI 00003208's machine grid -- "Replace Machine..." enabled; row 1 00001292 grey "Replaced by CSSI 00003208 on 19/06/2026", row 2 00003208 light blue "Replaces CSSI 00001292 (19/06/2026)"; the grey row refuses an editor. The mid-test pair the same. The dialog on 00003208: 3 meters, Check & Preview writes the plan. Pictures `tools\v8-migration\replay\replace_grid_CSSI_00003208.png`, `replace_dialog_CSSI_00003208.png`.
+- `replacements.exe AED_ATPNEW_REPLAYRM --apply` twice: the second run "already recorded".
+- The copy was backed up after the final replay (`AED_ATPNEW_REPLAYRM_after_replay_20261127.bak`) and restored after the tests: fingerprint identical (no test machine, no MR2611.0013).
+- All of it was run twice: once before the review, and again after the review fixes (final build, final replay `rprm_*`). The second test round found one more bug (ReplaceFromPeriod copied from the old machine's row on insert), fixed.
+
+### Independent review (subagent, standing rule 4): findings and what was done
+Findings (2 HIGH, 6 MEDIUM, 9 LOW) and what was done:
+- HIGH, fixed: machine-scoped strategy rules (WAIVE-TARGET / COMMIT-MIN / RENTAL-FREE with ServiceItemKeys) were not carried -- the new machine lost its waive from its first month. Apply adds the new key (audited), the plan says so.
+- HIGH, fixed: with a billing day before the replace date (355 machines on day 1) the month's invoice/reading is before the swap, and the plain month rule dropped the old machine's copies in between. Now the switch period is decided by the billing day and stored (ReplaceFromPeriod); Check also warns on a staged / locked reading of the last period dated before the swap.
+- MEDIUM, fixed: on the consolidated invoice the replaced machine's last-month line had no line text / position (Consolidate read only the members) -> predecessors mapped there too.
+- MEDIUM, fixed: "paid up to" was assumed -- IsReplacement now only when the predecessor's RENTAL was invoiced for the previous period (same contract); Renew's paid-up uses the predecessor's rental stamps only.
+- MEDIUM, fixed: the PUMS auto-fetch overwrote and locked the keyed final reading of the replaced machine -> replaced machines are not auto-fetched.
+- MEDIUM, fixed: a stale contract screen detached the new machine / reactivated the old one -> SaveConflict refuses that save; consolidation Validate refuses a replaced machine; Apply decides the membership move inside its transaction.
+- MEDIUM, partly: the link is now scoped to the same contract (a moved old machine bills elsewhere). **Undo of a replacement is NOT built** -- open.
+- MEDIUM, fixed: Inter-Billing -- a contract / machine sourced from another book is refused (replace it in that book). The take does not carry the link (out of scope; refused anyway).
+- LOW, fixed: an existing contract-less machine still in a consolidation is refused; the Service Item list's delete refuses a pair machine; the serial is re-checked inside Apply's transaction; RecordPast refuses when the new machine is invoiced before its first period; the dialog clears the existing machine's facts when switching back to "new" and shows the owner (Check warns when the owner differs); Meter Reading's overdue notice and the billing sequence's "unfinished" months follow the rule; the line endings of zSCP2_Contract_Form.cs (mostly LF + 7 CRLF) and ScpBillingRows.cs (CRLF) are as before.
+- LOW, not changed: chains look one level back (a replaced-replaced machine's last month is long past); "item number follows contract" is not used by Apply (a typed number or the SI numbering; the number is drawn before the transaction, as the contract form does); the old serial on a new CSSI elsewhere in the old machine's last month (checked only for active machines).
+
+### Open
+- The swap list: which pairs to apply (417 candidates). 31 old machines that were swapped out were migrated as ACTIVE machines (28 high confidence); 20 sit in the same contract as their replacement -- they may bill next to the machine that replaced them. Needs the user / Jean before anything wide is applied.
+- The old machine's final reading is keyed in Meter Reading for its last period as usual (the dialog does not take it; the PUMS auto-fetch skips it).
+- **Undo of a replacement is not built** (Delete refuses a machine of a pair; the review asked for it). A wrong replacement is fixed by hand.
+- n/N +1 for accrual rentals replayed in a later month: not fixed (by instruction). The opening-reading rule: unchanged (pending a user decision).
+- The new screens have not been clicked through in AutoCount by a person (compiled, and loaded offscreen in a real session).
+
+## 02/12 Handover to another PC
+- All work since 01/10 committed and pushed to `main` (plug-in 1.5.0.11-1.5.0.17 + Rental Consolidation, Renew, Replace Machine; tools\v8-migration; reports). Nothing released or installed by this.
+- `HANDOVER.md` (repo root) = setup steps for the new PC, state, open items (user / Jean / go-live), how the user works.
+- Kit with passwords, DB backups (COPY_ONLY 02/12 17:10, verified: AED_ATPNEW, ATP_MIG, AED_ATPTEST, AED_ASNDUMMY, AED_ATPNEW_REPLAYRM / RN / RC / 17), client workbooks, plug-in builds RC/RN/RM/Debug and Claude memory: `C:\Dev\AutoCountCapabilities\atp-plugin\` (not in git).
+- `tools\v8-migration\common.py`: the client workbooks are read from the current Windows user's Downloads (or `ATP_MIG_DOWNLOADS`).
+- Found 02/12, NOT fixed (waiting for the user's OK): the (W) waive mapping in `02a_stage.sql` turns a POSITIVE fixed waive (`RA-MONTH(W)`, `RA-MONTH(W)-24`) into a second RA_60 rental. CSSI 00003379 (3761) bills 280 vs Master Accounting 120 (MR2610.1620); CSSI 00001817 60 vs 0 (MR2610.0293). Proposed: a (W) on a machine that already has a normal rental is always a deduction (WAIVE meter; 00001817 WaiveFirstNMonths 24). Details in HANDOVER.md C5.
