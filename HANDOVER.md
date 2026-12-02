@@ -18,6 +18,7 @@
    `git clone https://github.com/PrismaTechTeam/ATPPlugin.git C:\Dev\Plugin\ATP`
 3. **复制交接包。** 把旧电脑整个 `C:\Dev\AutoCountCapabilities\` 复制到新电脑的同一个位置。
    - 大约 3.3 GB，里面有 8 个资料库备份。
+   - 也可以复制 `C:\Dev\AutoCountCapabilities.zip`（147 MB，不含资料库备份），再另外复制 `atp-plugin\db\` 文件夹。
    - 用 USB 或公司内网复制。**不要放上网**，因为里面有全部密码。
 4. **还原资料库**（在新电脑开 PowerShell）：
    `sqlcmd -S localhost -U sa -P rs6663 -I -i C:\Dev\AutoCountCapabilities\atp-plugin\db\restore-all.sql`
@@ -26,7 +27,7 @@
 6. **凭证**（明细在 `atp-plugin\secrets\CREDENTIALS.md`）：
    - `gh auth login`，用 DhaiDev 帐号；
    - 把 `secrets\aws\` 两个文件复制到 `%USERPROFILE%\.aws\`，开 S3 发版要用；
-   - Claude 的 MCP 设定在 `secrets\claude-mcpServers.json`，照里面的说明加。
+   - Claude 的 MCP 设定在 `secrets\claude-mcpServers.json`，加法写在 `CREDENTIALS.md` 的「Claude Code MCP servers」那一段。
 7. **Claude 的记忆：** 把 `atp-plugin\memory\*.md` 复制到
    `%USERPROFILE%\.claude\projects\C--Dev-Plugin-ATP\memory\`。
 8. **新电脑要能连到 192.168.1.92。** Master Accounting（MySQL 3309）和客户的 UAT book AED_ATPCHECK 都在那台机器上，只有 192.168.1.x 网段的电脑能连。
@@ -74,7 +75,11 @@
 | Python | 3.11.3 with pyodbc 4.0.39, openpyxl 3.1.5, pandas, reportlab. Run the migration scripts as `python -I <script>`. |
 | Other | git 2.43, gh 2.91 (DhaiDev, PrismaTechTeam org), aws-cli 1.44 (default profile, region ap-southeast-5), uv 0.10 |
 
-### C2. Databases (restore from `atp-plugin\db\`, all COPY_ONLY backups taken 02/12/2026 17:10 and verified)
+### C2. Databases
+
+- Restore them from `atp-plugin\db\`: COPY_ONLY backups taken 02/12/2026 17:10, checked with `RESTORE VERIFYONLY` and listed in `SHA256SUMS.txt`.
+- `restore-all.sql` was tested on the old PC by restoring two of them under test names. Table and row counts were identical.
+- If a .bak "cannot be read" (OS error 5), copy it into SQL Server's own Backup folder and set `@dir`.
 
 | DB | What it is | Rule |
 |---|---|---|
