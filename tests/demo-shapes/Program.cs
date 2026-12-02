@@ -46,7 +46,7 @@ static class DemoShapes
             "ISNULL(UseNewLayout,'N') AS NewLayout, " +
             "ISNULL(RentalLineMode,'A') AS RLM, ISNULL(MeterLineMode,'S') AS MLM, " +
             "ISNULL(RentalSeparateInvoice,'N') AS RSep, ISNULL(BillingMode,'G') AS BM, " +
-            "ISNULL([Description],'') AS Descr " +
+            "ISNULL([Description],'') AS Descr, ISNULL(RentalLumpSum,'N') AS Lump " +
             "FROM dbo.zSCP2_Contract WHERE ContractNo LIKE N'" + like.Replace("'","''") + "' ORDER BY ContractNo", false);
 
         bool legacyFold = ServiceContractPhotocopier.Classes.ScpInvoiceLayout.LegacyRentalFold(db);
@@ -71,6 +71,7 @@ static class DemoShapes
             }
             bool rentalSep = Convert.ToString(c["RSep"]) == "Y";
             bool perMachine = Convert.ToString(c["BM"]) == "S";
+            bool lump = newLayout && Convert.ToString(c["Lump"]) == "Y";
 
             var lines = BuildLines(db, ck, hasFormat, no);
             // The agreed price for a merged line, stamped onto every machine on it -- the same two
@@ -113,7 +114,7 @@ static class DemoShapes
             foreach (string inv in order)
             {
                 var rows = ServiceContractPhotocopier.Classes.ScpInvoiceLayout.FoldWith(
-                    byInv[inv], rlm, mlm, hasFormat, legacyFold);
+                    byInv[inv], rlm, mlm, hasFormat, legacyFold, lump);
                 totalLines += rows.Count;
                 per.Add(rows.Count.ToString());
             }
@@ -132,7 +133,7 @@ static class DemoShapes
             int fRental = 0, fBk = 0, fCl = 0;
             foreach (string inv in order)
                 foreach (var row in ServiceContractPhotocopier.Classes.ScpInvoiceLayout.FoldWith(
-                             byInv[inv], rlm, mlm, hasFormat, legacyFold))
+                             byInv[inv], rlm, mlm, hasFormat, legacyFold, lump))
                 {
                     if (row.Leader.IsWaiveMeter || row.Leader.IsCommittedMin) continue;
                     if (row.Leader.IsRental || row.Leader.IsFlat) fRental++;
@@ -144,7 +145,7 @@ static class DemoShapes
             foreach (string inv in order)
             {
                 var rows = ServiceContractPhotocopier.Classes.ScpInvoiceLayout.FoldWith(
-                    byInv[inv], rlm, mlm, hasFormat, legacyFold);
+                    byInv[inv], rlm, mlm, hasFormat, legacyFold, lump);
                 Console.WriteLine("    " + inv + ":");
                 foreach (var row in rows)
                 {
