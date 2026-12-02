@@ -1,0 +1,162 @@
+# V8 → AED_ATPNEW migration tools
+
+All of phase 1–2 writes only to the local staging database **ATP_MIG**. AED_ATPNEW is read, never written.
+Python runs as `python -I <script>` (openpyxl + pyodbc); every script re-creates what it owns, so each can be re-run.
+
+| Step | File | What it does |
+|---|---|---|
+| 1 | `01_load_raw.py` | V8 (192.168.1.92:3309, read-only), Jean's 18/11 workbook, the client's `ATP METER 20261119.xlsx`, our stock-code workbook (decision B), the Oct-2026 invoice-format workbook and read-only copies of AED_ATPNEW masters + the MR2610 invoices → `raw_*` |
+| 1b | `01b_load_pums.py` | the client's "DATA PUMS OR MANUAL METER" sheet → `raw_cust_pums` (each machine's September / October PUMS reading). Needed by 02a. |
+| 2a | `02a_stage.sql` | `stg_cssi` (2,202 active CSSI), `stg_cust`, the October line ↔ meter links (`stg_oct_line`, `stg_oct_link`), `stg_meter` (5,092 rows with V8 values, Jean's code, target machine), `stg_flag` |
+| 2b | `02b_target.sql` | contract facts (Mode, basis, billing day, dept/proj, expiry option 4), prices (the side that reproduces October), duplicate-copy rule, `src_*` → `tgt_*` in AED_ATPNEW's exact column layout (via `usp_fill`, which logs too-long values and NULLs) |
+| 2c | `02c_checks.sql` | every CHECK / UNIQUE rule of the real tables re-run on `tgt_*`, FKs and AutoCount references by query → `stg_check`; per-contract replay outlook → `stg_replay_risk` |
+| — | `02_map.py` | runs 02a–02c and prints counts (`python -I 02_map.py 02b` runs only 02b…) |
+| 4 | `04_report.py` | `reports\迁移试跑报告-<date>.xlsx` + `.md` |
+| dry | `dry_run.py` | builds schema `dry` in ATP_MIG (clones with PK/FK/unique) and runs the generated phase-3 load into it twice |
+| gen | `gen_load.py` | writes `phase3\03b_load_<target>.sql` |
+
+### Combined .C meter, free copies per machine (26/11)
+Most merged contracts keep one V8 meter per machine under the .C. A few keep ONE meter with the summed reading while
+the FOC (and the rebate's flooring) is per machine; ATP keys the quantity from an Excel sum. 02a (`stg_split_c`)
+replaces such a meter with one meter per machine (own PUMS reading + own FOC, the .C's rate and rebate) **only when
+that reproduces the October quantity and the summed way does not**. Result 26/11: CSSI 3629, 3906, 3628 (flag
+`PER_MACHINE_FOC`; the .C meter is dropped as `SPLIT_PER_MACHINE`). Their opening reading is the October PUMS reading.
+
+## Phase 3 (run 25/11 and 26/11 on AED_ATPNEW; re-run after every mapping change)
+
+1. `BACKUP DATABASE AED_ATPNEW TO DISK = N'...' WITH COPY_ONLY`
+2. Debtor **3000-P0103** (CSSI 00003595) is not in the 24/11 book: 02b leaves any contract whose debtor is missing
+   out of `tgt_*` (flag DEBTOR_NOT_IN_AC stays). Nothing is invented in the customer's book.
+3. `phase3\01_itemgroups.sql` in AED_ATPNEW — groups M001 (SalesCode 5002) and R004 (SalesCode 5005).
+4. `phase3\createitems.exe AED_ATPNEW --confirm` — the 34 items (source `CreateItems.cs`).
+5. `phase3\03_taxexemption.sql` in AED_ATPNEW — 185 rows.
+6. `phase3\03b_load_AED_ATPNEW.sql` in AED_ATPNEW — one transaction: removes earlier `CreatedBy='MIGRATION'` rows,
+   adds grades / ladders / meter types (BK, CL get ACItemCode MR_BK / MR_CL), then contracts → items → meters →
+   opening readings → waive rules with keys mapped; counts must equal staging or it rolls back. The key map is kept
+   in `ATP_MIG.dbo.map_keys_AED_ATPNEW` for the replay harness.
+7. **Only after plug-in 1.5.0.17 is installed in the book** (its migrations add `zSCP_MeterType.UsageDivisor`):
+   `sqlcmd -S localhost -U sa -P ... -d AED_ATPNEW -v BOOK=AED_ATPNEW -b -i phase3\04_after_1_5_0_17.sql`.
+   Machine CSSI 00001554 (CSSI 3752, BLESSPLUS plotter) is billed per A1 sheet while its meter counts A4; Master
+   Accounting staff divided by 8 by hand (MR2610.1577 "678 (5423/8)"), and the customer agreed on 26/11 that the
+   system does it. The step adds meter type **MR_PLO_A1** (a copy of MR_PLO: same item MR_PLO, UsageDivisor 8,
+   rounding R) and moves that one meter onto it; its own ladder (COPY+PRINT FOC100: 100 free, then 3.00) stays.
+   The other 19 plotter meters stay on MR_PLO. It refuses unless `DB_NAME()` = BOOK, BOOK is AED_ATPNEW or an
+   `AED_ATPNEW_*` copy, and the 1.5.0.17 columns exist; re-running changes nothing. **Re-run it after every 03b
+   reload** (03b puts the meter back on MR_PLO). Staging flags the machine `USAGE_DIVISOR` (02c).
+   26/11: run on the copy AED_ATPNEW_REPLAY17 only; AED_ATPNEW does not have 1.5.0.17 yet.
+8. **Only after the plug-in build with Rental Consolidation is installed** (its migrations add `zSCP2_RentalConsol` /
+   `zSCP2_RentalConsolItem`), after step 7: `sqlcmd ... -d AED_ATPNEW -v BOOK=AED_ATPNEW -I -b -i phase3\05_rental_consolidation.sql`.
+   Two CSSI in Master Accounting are not machines (serial "RENTAL" in the client Excel): CSSI 00002136 PPD MERSING
+   (MR2610.0003, 26 x 240.78 to 3000-A0150) and CSSI 00002135 PPD SEGAMAT / ZONE C+D (MR2610.0002, 34 x 131.0679 to
+   3000-A0113). The step gives each real machine its rental meter (RA_24 240.78 from 1/3/2025 x 24; RA_36 131.0679 from
+   1/2/2025 x 36; accrual), deactivates the two fake contracts, and creates the consolidations (code = the fake CSSI,
+   the agreement as Ref, billing day 20; Mersing one line per machine with Master Accounting's own line text, Segamat
+   one total line). It stops unless the Tax Exemption gives SV-EB2B6. Same guards as step 7; re-running changes nothing.
+   **Re-run it after every 03b reload.** 27/11: run on the copy AED_ATPNEW_REPLAYRC only, NOT on AED_ATPNEW.
+9. **Only after the plug-in build with Renew is installed** (its migrations add `zSCP2_ContractRenewal`), after step 8:
+   `phase3\renewals.exe AED_ATPNEW` (check + preview only), then `phase3\renewals.exe AED_ATPNEW --apply` ("06_renewals").
+   Contracts Master Accounting renewed IN PLACE by hand, renewed with the plug-in's own `ScpContractRenewal` (the class the
+   contract screen's "Renew..." uses), so the old terms are kept in `zSCP2_ContractRenewal` + the contract audit and the
+   meter keeps its ItemMeterKey. The list is in `Renewals.cs`; today only CSSI 00003208 (BEEANTAH): RA_36 x 130 -> RA_60 x 150,
+   60 months from 1/11/2026 (in advance: the October invoice pays November = 1/60), expiry 31/10/2031 -- **provisional until
+   Jean confirms** (every master still says RA-36 x 130 to 30/9/2026; only MR2610.1033 says 150 (1/60)). Same guards as
+   04 / 05 (BOOK = DB_NAME(), AED_ATPNEW or an AED_ATPNEW_* copy, the table exists); stops on a meter that has neither the
+   old nor the new terms; re-running changes nothing. Build: see the header of `Renewals.cs` (plug-in dir `RENEW_PLUGIN_DIR`,
+   default `bin\RN`). **Re-run it after every 03b reload.** 27/11: run on the copy AED_ATPNEW_REPLAYRN only, NOT on AED_ATPNEW.
+
+10. **Only after the plug-in build with Replace Machine is installed** (its migrations add `zSCP2_Item.InactiveDate / InactiveReason /
+   ReplacesItemKey / ReplacedDate / ReplaceFromPeriod`, `SQL\02_Update_zSCP2_Item_v15_Replace.sql`), after step 9:
+   `phase3\replacements.exe AED_ATPNEW` (check only), then `phase3\replacements.exe AED_ATPNEW --apply` ("07_replacements").
+   A machine swap Master Accounting made before go-live, recorded with the plug-in's own `ScpMachineReplace.RecordPast` (the class
+   the contract screen's "Replace Machine..." uses): the OLD machine, which Jean's list left out because it is inactive, is created
+   INACTIVE inside the contract of the machine that replaced it (right above it, "Replaced by CSSI ..."), with its own V8 terms
+   (each V8 meter type mapped as 02a mapped the same type on the new machine) and its last billed V8 readings, and linked
+   (`ReplacesItemKey` / `ReplacedDate` on the new machine). The new machine's meters are NOT touched (00003208 was renewed in step 9).
+   The billing rule then keeps the old machine off every period from the new one's first (the month after the replace month when the date is on or before the billing day, else one later; 00003208: JUL 2026). The list is in `Replacements.cs` and is
+   ONE pair until the user has reviewed `reports\换机清单-20261127.xlsx` (417 candidate pairs): CSSI 00001292 (WSR01810) ->
+   CSSI 00003208 (2KF01014) on 19/6/2026. Same guards as 04 / 05 / 06 (BOOK = DB_NAME(), AED_ATPNEW or an AED_ATPNEW_* copy,
+   the columns exist); stops on a V8 meter type the new machine does not have; re-running changes nothing. Build: see the header
+   of `Replacements.cs` (plug-in dir `REPLACE_PLUGIN_DIR`, default `bin\RM`). **Re-run it after every 03b reload.**
+   27/11: run on the copy AED_ATPNEW_REPLAYRM only, NOT on AED_ATPNEW.
+
+## Phase 4: October 2026 replay (`replay\`)
+
+Re-bills October with the plug-in's own path for every migrated contract and holds it against MR2610. Never on AED_ATPNEW:
+copy it first (`BACKUP ... COPY_ONLY` → `RESTORE ... AED_ATPNEW_REPLAY17`, as for AED_ATPNEW_ACCTEST), after every reload.
+`replay.exe` only runs on a book named `AED_ATPNEW_REPLAY*`.
+
+With plug-in **1.5.0.17** the copy needs its schema first (`ServiceContractPhotocopier\SQL`, run in the copy:
+`02_Update_zSCP_MeterType_v4_UsageDivisor.sql`, `02_Update_zSCP2_MeterEntry_v9_WaiveRemark.sql`,
+`02_Update_zSCP2_MeterReadingLog_v5_Waive.sql`, `02_CreateTable_zSCP2_MeterWaive.sql`), then phase 3 step 7 with
+`-v BOOK=<copy>`, then `replay\waive_replay.sql` (below). 1.5.0.17 does not load a book without those columns.
+
+| File | What it does |
+|---|---|
+| `replay\Replay.cs` → `replay.exe <book> fast\|doc\|init all\|top:N\|slice:i/n\|list:No1,No2\|<ContractNo>` | per contract: `ScpBillingRows.ForContract`, previous = V8 Sep / current = Oct reading in memory, then (1.5.0.17) `ApplyOpenWaives` so the open waive entries are due by that reading's date (25/10) as on the Meter Reading screen, then `Recalc`, `ScpInvoiceJobs.Build`, the Generate billable filter. **fast** folds the lines and prices them as `BuildInvoice` does (seconds per 100 contracts); **doc** builds the real AutoCount invoice with `ScpInvoiceBuilder.BuildInvoice` and never saves it (5-15 s per invoice: AutoCount spends ~150 ms per detail row). Skips what the Meter Invoice Run would not bill: expiry month over (auto-retire), inactive, start after the period. Output `rpf_*` (fast) / `rp_*` (doc) in ATP_MIG; `*_meter` also keeps RawUsage / UsageDivisor / WaiveQty / WaivedQty, `rp_text` the document's text rows, `*_run` one row per run (book, plug-in version). `REPLAY_PLUGIN_DIR` picks another plug-in build (default `bin\Debug`). |
+| `replay\waive_replay.sql` | **replay only, not a migration step**: the waives Master Accounting made by hand in October, entered on the copy as `zSCP2_MeterWaive` rows (CSSI 3856, machine 00001833 CL, 32 copies dated 15/10/2026, "Colour locked by customer - technician test prints"). After go-live admins enter waives themselves. `-v BOOK=<copy>`; copies only. |
+| `replay\cmp.sql` | `cmp_v8_line` (every MR2610 line → contract, and MIG / NOTMIG / MANUAL), `cmp_contract`, `cmp_meter`; `{BOOK}` = the copy |
+| `replay\compare.py [fast\|doc] [--report] [--book=] [--before=rpf16_] [--before-doc=rp16_] [--suffix=-v17]` | status + cause per contract, account / tax / item / n-N checks, fast vs doc on the contracts the doc run built; `--before` classifies an earlier version's fast run (kept under another prefix) and puts the customer-answer table and every changed contract at the top; `--report` writes `reports\POC对答案-2026-10-<date><suffix>.xlsx` + `.md` (`report.py`) |
+| `replay\Prof.cs` | where an AutoCount invoice document's build time goes |
+
+Compile: `csc /platform:x64 /r:<plug-in bin\Debug dll> /r:AutoCount.dll /r:AutoCount.Accounting.dll /r:AutoCount.Sales.dll /r:System.Data.dll`.
+Compare amounts, not V8's "Mt Usage" (that is net of FOC and rebate). Fast takes the copies and money from the plug-in's
+engine (`BillCopies`, `Charge`, `ScpFoldedLine.Print*`), so "divide by N" and waives come out the same as in doc.
+
+**26/11, plug-in 1.5.0.17** on `AED_ATPNEW_REPLAY17` (fresh COPY_ONLY of AED_ATPNEW, schema + step 7 + `waive_replay.sql`):
+1,105 same / 34 explained / 0 open (1.5.0.16 on the same copy before its schema: 1,103 / 35 / 1). CSSI 3752 and 3856 now
+match; the lump-sum rentals CSSI 3664 / 3770 / 3882 bill 485.44 / 5,097.00 / 250.00 in the real document; no other
+contract changed. Doc vs fast: 131 contracts, 297 invoices, 789 / 789 lines the same. The 1.5.0.16 baseline is kept in
+ATP_MIG as `rpf16_*` / `rp16_*` (the 11:05 run as `bak1126_*`). Report: `reports\POC对答案-2026-10-20261126-v17.*`
+(`compare.py fast --before=rpf16_ --before-doc=rp16_ --suffix=-v17 --report`).
+
+**27/11, Rental Consolidation** (unreleased build on top of 1.5.0.17, `bin\RC`) on `AED_ATPNEW_REPLAYRC` (COPY_ONLY of
+REPLAY17 + the two new tables + step 8). `replay.exe` bills the contracts of one consolidation TOGETHER (one Build, as the
+Meter Invoice Run bills a day), every other contract alone as before; the consolidated invoice is kept under ContractKey
+-ConsolKey, ContractNo = the consolidation code, `{prefix}inv.Consol`. `REPLAY_TAG=rc` writes `rprc_*` (fast) /
+`rprcd_*` (doc); the 1.5.0.17 tables stay. `cmp.sql` replaces the fake contract of the same number by the consolidation
+(`{CONSOL}`), so MR2610.0003 / 0002 and the consolidated invoice meet on the code. Report:
+`compare.py fast --prefix=rprc_ --doc-prefix=rprcd_ --before=rpf_ --before-doc=rp_ --answers=consol --suffix=-consol --report`
+(`consol_report.py`); the earlier run is classified against its own book (REPLAY17).
+`replay\ConsolTest.cs` (consoltest.exe, compile like replay.exe; refuses any book but AED_ATPNEW_REPLAYRC): the Meter
+Invoice Run's own load for 20/10/2026, the gap question, a REAL saved consolidated invoice (stamps, snapshots, Billing
+History), deleting it, an inactive / expired member, Validate, and the copies-dependency guard. It saves invoices, so run
+the eval-licence counter loop (DB_NAME() guard on the copy) beside it, and afterwards delete the uninvoiced October
+MeterEntry rows a deleted invoice leaves on the rental meters, or the next replay prints those rentals' n/N one lower.
+
+**27/11, Renew** (unreleased build on top of Rental Consolidation, `bin\RN`; `bin\RC` / `bin\Debug` untouched) on
+`AED_ATPNEW_REPLAYRN` (COPY_ONLY of REPLAYRC + `zSCP2_ContractRenewal` + step 9). `REPLAY_TAG=rn` writes `rprn_*` (fast) /
+`rprnd_*` (doc, CSSI 00003208 only); `rprc_*` stays. Report:
+`compare.py fast --prefix=rprn_ --doc-prefix=rprnd_ --before=rprc_ --before-doc=rprcd_ --answers=renew --suffix=-renew --report`
+(`renew_report.py`): 1,108 same / 31 explained / 0 open; only CSSI 00003208 changed (262.53 = MR2610.1033).
+`replay\RenewTest.cs` (renewtest.exe `rules` | `doc`; refuses any book but AED_ATPNEW_REPLAYRN): the Renew button rules, the
+RENEW CONTRACT right, the overlap refusal with test stamps, a stamp arriving after the dialog opened, an auto-retired contract
+renewed and re-activated (then put back), the review's warnings; `doc` saves 00003208's REAL October invoice, checks it,
+tries a second renewal against the real stamps, deletes it and removes the staged rows it left. Run the eval-licence
+counter loop (DB_NAME() guard on the copy) beside `doc`. Note: compare.py's n/N check reads the run's meter name (right);
+the PRINTED accrual rental lines still carry the known +1 when October is replayed in November -- `renew_report.py`
+counts those from `{prefix}line`.
+
+**27/11, replay pack fix (CSSI 00000601).** `stg_replay.prev_reading` is the last reading in the V8 data block of the October
+line (02a `blk_last`). A line V8 billed at 0.00 carries no block: 00000601 BK on MR2610.0775 (812 copies under its FOC of 1,000)
+had no previous reading, so the replay billed from InitialReading 96 (2,072.50). 02b now falls back, for a METERED meter without a
+block, to the reading V8 billed on the invoice before October (latest meter trans, not cancelled, linked to an invoice that is not
+cancelled and is dated before 1/10/2026; 00000601: 74,302 on MR2609.0917); `stg_replay.prev_src` says BLOCK / V8_TRANS and
+`prev_inv` the invoice. Replay pack only: the go-live opening readings are untouched. It changed exactly one row (only that batch
+of 02b was run). compare.py's FIRST_READING label was renamed `REPLAY_NO_PREV` with a correct text (Master Accounting did not treat
+it as a first reading); it now labels only an earlier run that still billed from the initial reading. Result on
+`AED_ATPNEW_REPLAYRM` before the Replace Machine changes (`REPLAY_TAG=rm0` -> `rprm0_*`, plug-in `bin\RN`): 1,109 same / 30
+explained / 0 open (rprn_: 1,108 / 31 / 0); only 00000601 changed (2,192.50 -> 120.00 = MR2610.0775).
+
+**27/11, Replace Machine** (unreleased build on top of Renew, `bin\RM`; `bin\RN` / `bin\RC` / `bin\Debug` untouched) on
+`AED_ATPNEW_REPLAYRM` (COPY_ONLY of REPLAYRN + the v15 columns + the REPLACE MACHINE right for ADMIN + step 10).
+`REPLAY_TAG=rm` writes `rprm_*` (fast) / `rprmd_*` (doc, CSSI 00003208). Report:
+`compare.py fast --prefix=rprm_ --doc-prefix=rprmd_ --before=rprm0_ --before-doc=rprnd_ --answers=replace --suffix=-replace --report`
+(`replace_report.py`). `replay\ReplaceTest.cs` (replacetest.exe `pair` | `mid` | `accrual` | `consol` | `form`; refuses any book but
+AED_ATPNEW_REPLAYRM): the migrated pair month by month (ForContract, Meter Invoice Run, Meter Reading, the PUMS fetch rule, Renew),
+the refusals; a mid-month replace through `ScpMachineReplace.Apply` with a REAL saved invoice for the replace month and the next
+month built, then the invoice deleted; the same on an accrual contract with a NEW typed CSSI; a throw-away Rental Consolidation
+carry-over (PPD SEGAMAT); the contract screen and the dialog offscreen. `mid` / `accrual` / `consol` / `form` change the copy: take a COPY_ONLY backup first and restore it after (done 27/11), and run
+the eval-licence counter loop (DB_NAME() guard on the copy) beside `mid`.
+
+`compare.py` counts an October MR invoice that a sales credit note reversed in full as gone (status `MATCH_AFTER_CN`,
+e.g. MR2610.0378 by DCN 00001845). Partial CNs are not deducted. Report text calls V8 "Master Accounting" (the user's name for it).
