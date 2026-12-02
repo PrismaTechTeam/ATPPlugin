@@ -99,11 +99,11 @@ namespace ServiceContractPhotocopier.MeterReading.OperationForms
                 try { dpi = this.DeviceDpi; } catch { }
                 AutoCount.Images.IAutoCountImage img =
                     AutoCount.Images.ImageHelper.GetAutoCountImage(new System.Drawing.SizeF(dpi, dpi));
-                SetBtnAcIcon(this.BtnRefresh, img.GetLargeImage_Refresh());
-                SetBtnAcIcon(this.BtnFetch, img.GetLargeImage_Inquiry());
-                SetBtnAcIcon(this.BtnGenerateReady, img.GetLargeImage_New());
-                SetBtnAcIcon(this.BtnGenerateSelected, img.GetLargeImage_Approve());
-                SetBtnAcIcon(this.BtnPreview, img.GetLargeImage_New());
+                SetBtnAcIcon(this.BtnRefresh, ServiceContractPhotocopier.Classes.ScpImage.Get(img, "GetLargeImage_Refresh"));
+                SetBtnAcIcon(this.BtnFetch, ServiceContractPhotocopier.Classes.ScpImage.Get(img, "GetLargeImage_Inquiry"));
+                SetBtnAcIcon(this.BtnGenerateReady, ServiceContractPhotocopier.Classes.ScpImage.Get(img, "GetLargeImage_New"));
+                SetBtnAcIcon(this.BtnGenerateSelected, ServiceContractPhotocopier.Classes.ScpImage.Get(img, "GetLargeImage_Approve"));
+                SetBtnAcIcon(this.BtnPreview, ServiceContractPhotocopier.Classes.ScpImage.Get(img, "GetLargeImage_New"));
             }
             catch { }   // icons are cosmetic -- never block the form over an image lookup
             SetBtnSvgIcon(this.BtnSetting, "svgimages/setup/properties.svg");
@@ -695,9 +695,14 @@ namespace ServiceContractPhotocopier.MeterReading.OperationForms
 
             // The other half of a contract that bills its rent apart, so the clerk sees both.
             string foot = "";
-            string sibling = it.RentalSide ? it.JobKey.Substring(0, it.JobKey.Length - 2) : it.JobKey + "_R";
+            string sibling = it.ConsolKey > 0 ? "" : (it.RentalSide ? it.JobKey.Substring(0, it.JobKey.Length - 2) : it.JobKey + "_R");
             InvoiceRunItem other;
-            if (_byKey.TryGetValue(sibling, out other))
+            if (it.ConsolKey > 0 && it.Status != InvoiceRunItem.INVOICED)
+                foot = "Rental Consolidation " + it.ConsolName + ": the rental of " + it.Machines.Count +
+                       (it.Machines.Count == 1 ? " machine" : " machines") + " from " + it.Contracts.Count +
+                       (it.Contracts.Count == 1 ? " contract" : " contracts") + " on ONE invoice to " + it.DebtorCode +
+                       ". Their copies are billed on their own contracts' invoices.";
+            else if (sibling.Length > 0 && _byKey.TryGetValue(sibling, out other))
                 foot = "This contract's " + other.Kind.ToLowerInvariant() + " invoice: " + other.StatusText.ToLowerInvariant() +
                        (other.Status == InvoiceRunItem.WAITING ? "" : " · " + other.Amount.ToString("n2")) + "  (listed above)";
             else if (it.Status == InvoiceRunItem.INVOICED) foot = "Already on " + it.InvoicedDocNo + ". Nothing left to do here.";
@@ -709,7 +714,8 @@ namespace ServiceContractPhotocopier.MeterReading.OperationForms
             else if (it.Status == InvoiceRunItem.BACKWARD) foot = it.Backwards + (it.Backwards == 1 ? " reading is" : " readings are") +
                 " below the last one -- a replaced or reset meter, or a typing slip. Correct it below; it cannot be billed as it is.";
             if (it.SameSerial > 0) foot += (foot.Length > 0 ? "  " : "") + "Another active machine has the same serial, so a fetch gives both the same readings -- check it is not billed twice.";
-            else foot = "Everything this invoice needs is here. It goes out with Generate all ready.";
+            // Only when nothing above had something to say -- this used to overwrite every other note.
+            else if (foot.Length == 0) foot = "Everything this invoice needs is here. It goes out with Generate all ready.";
             this.LblDetailFoot.Text = foot;
         }
 
@@ -1866,6 +1872,35 @@ namespace ServiceContractPhotocopier.MeterReading.OperationForms
 
             int y = month.Year, m = month.Month;
             string monthName = new CultureInfo("en-US").DateTimeFormat.GetMonthName(m) + " " + y;
+
+            // Rental Consolidation: one consolidation is one invoice. Generating only some of its
+            // machines would send the rest later on an invoice of their own -- ask first.
+            List<ScpRentalConsol.Gap> gaps;
+            try { gaps = ScpRentalConsol.FindGaps(_db, _rows, y, m); }
+            catch (Exception ex)
+            {
+                XtraMessageBox.Show("The rental consolidations could not be checked, so nothing was generated:\r\n" + ex.Message,
+                    "Rental Consolidation", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+            if (gaps.Count > 0)
+            {
+                DialogResult ans = XtraMessageBox.Show(ScpRentalConsol.GapQuestion(gaps), "Rental Consolidation",
+                    MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question);
+                if (ans == DialogResult.Cancel) return;
+                if (ans == DialogResult.Yes)
+                {
+                    int notOnList = ScpRentalConsol.TickGaps(gaps);
+                    if (notOnList > 0)
+                    {
+                        XtraMessageBox.Show(notOnList + (notOnList == 1 ? " machine is" : " machines are") +
+                            " not on this list, so they cannot be included from here. Refresh (or Show all overdue) " +
+                            "and generate the consolidation again. Nothing was generated.",
+                            "Rental Consolidation", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                        return;
+                    }
+                }
+            }
             int alreadyInvoiced;
             Dictionary<long, string> runSnapshots;
             string blockTitle, blockMessage;

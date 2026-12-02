@@ -88,6 +88,7 @@ namespace ServiceContractPhotocopier.Classes
             if (doc.DetailCount > 0) doc.ClearDetails();
 
             decimal totalCredit = 0m;
+            ScpLineTax lineTax = ScpLineTax.ForDebtor(db, debtorCode);
             foreach (CnCorrectionLine l in billable)
             {
                 AutoCount.Invoicing.Sales.CreditNote.CreditNoteDetail dtl = doc.AddDetail();
@@ -111,6 +112,10 @@ namespace ServiceContractPhotocopier.Classes
                 dtl.GoodsReturn = false;
                 if (!string.IsNullOrEmpty(l.DeptNo)) dtl.DeptNo = l.DeptNo;
                 if (!string.IsNullOrEmpty(l.ProjNo)) dtl.ProjNo = l.ProjNo;
+                // Same tax code the invoice line got (ScpLineTax): AutoCount alone blanks it on a
+                // book whose SST option forces an empty default code.
+                string tax = lineTax.Fill(dtl.TaxCode, l.ACItemCode);
+                if (tax != null) dtl.TaxCode = tax;
                 totalCredit += l.CreditAmount;
             }
 

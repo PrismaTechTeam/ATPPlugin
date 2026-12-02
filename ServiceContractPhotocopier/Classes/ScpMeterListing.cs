@@ -59,6 +59,11 @@ namespace ServiceContractPhotocopier.Classes
             dt.Columns.Add("FixedRebateCLQty", typeof(decimal));
             dt.Columns.Add("NetBK", typeof(decimal));
             dt.Columns.Add("NetCL", typeof(decimal));
+            // 1.5.0.17: copies waived this month (Net is after them), why, and who waived them.
+            dt.Columns.Add("WaiveBK", typeof(decimal));
+            dt.Columns.Add("WaiveCL", typeof(decimal));
+            dt.Columns.Add("WaiveReason", typeof(string));
+            dt.Columns.Add("WaivedBy", typeof(string));
             dt.Columns.Add("BKCharges", typeof(decimal));
             dt.Columns.Add("CLCharges", typeof(decimal));
             dt.Columns.Add("RentalAmt", typeof(decimal));
@@ -115,6 +120,15 @@ namespace ServiceContractPhotocopier.Classes
                 "  MAX(CASE WHEN m.MeterRole = 'CL' THEN g.UnitPrice END)    AS RateCL, " +
                 "  MAX(CASE WHEN m.MeterRole = 'BK' THEN g.RebatePct END)    AS RebateBK, " +
                 "  MAX(CASE WHEN m.MeterRole = 'CL' THEN g.RebatePct END)    AS RebateCL, " +
+                // 1.5.0.17: a meter type that divides its usage (counted in A4, billed per A1).
+                "  MAX(CASE WHEN m.MeterRole = 'BK' THEN ISNULL(g.WaiveQty,0) END) AS WaiveBK, " +
+                "  MAX(CASE WHEN m.MeterRole = 'CL' THEN ISNULL(g.WaiveQty,0) END) AS WaiveCL, " +
+                "  MAX(CASE WHEN ISNULL(g.WaiveQty,0) > 0 THEN g.WaiveReason END) AS WaiveReason, " +
+                "  MAX(CASE WHEN ISNULL(g.WaiveQty,0) > 0 THEN g.EditedBy END) AS WaivedBy, " +
+                "  MAX(CASE WHEN m.MeterRole = 'BK' THEN ISNULL(mt.UsageDivisor,0) END) AS DivBK, " +
+                "  MAX(CASE WHEN m.MeterRole = 'CL' THEN ISNULL(mt.UsageDivisor,0) END) AS DivCL, " +
+                "  MAX(CASE WHEN m.MeterRole = 'BK' THEN ISNULL(mt.UsageDivisorRounding,'R') END) AS DivRoundBK, " +
+                "  MAX(CASE WHEN m.MeterRole = 'CL' THEN ISNULL(mt.UsageDivisorRounding,'R') END) AS DivRoundCL, " +
                 "  SUM(CASE WHEN m.MeterRole = 'BK' THEN ISNULL(g.Charge,0) ELSE 0 END) AS BKCharges, " +
                 "  SUM(CASE WHEN m.MeterRole = 'CL' THEN ISNULL(g.Charge,0) ELSE 0 END) AS CLCharges, " +
                 "  SUM(CASE WHEN ISNULL(m.MeterRole,'') NOT IN ('BK','CL') THEN ISNULL(g.Charge,0) ELSE 0 END) AS RentalAmt, " +
@@ -126,6 +140,7 @@ namespace ServiceContractPhotocopier.Classes
                 "JOIN dbo.zSCP2_Item i ON i.ItemKey = m.ItemKey " +
                 "JOIN dbo.zSCP2_Contract c ON c.ContractKey = i.ContractKey " +
                 "LEFT JOIN dbo.Debtor d ON d.AccNo = c.DebtorCode " +
+                "LEFT JOIN dbo.zSCP_MeterType mt ON mt.MeterTypeCode = m.MeterTypeCode " +
                 "OUTER APPLY (SELECT TOP 1 e2.TrackingId FROM dbo.zSCP2_MeterEntry e2 " +
                 "   WHERE e2.ItemMeterKey = g.ItemMeterKey AND e2.PeriodYear = g.PeriodYear " +
                 "     AND e2.PeriodMonth = g.PeriodMonth AND ISNULL(e2.TrackingId,'') <> '') e " +
@@ -149,6 +164,7 @@ namespace ServiceContractPhotocopier.Classes
             decimal cFocBK = 0m, cFocCL = 0m, cRebBK = 0m, cRebCL = 0m;
             decimal cNetBK = 0m, cNetCL = 0m, cBK = 0m, cCL = 0m;
             decimal cCurBK = 0m, cCurCL = 0m, cPrvBK = 0m, cPrvCL = 0m;
+            decimal cWaiveBK = 0m, cWaiveCL = 0m;   // 1.5.0.17
             string cInv = "", cDebtor = "", cCust = "", cBranchless = "";
             DataRow combineAnchor = null;
 
@@ -160,6 +176,8 @@ namespace ServiceContractPhotocopier.Classes
                     AppendCombine(outT, curContract, cDebtor, cCust, cBranchless, cRental, cGrand, cInv,
                         year, month, monthEnd, cCurBK, cCurCL, cPrvBK, cPrvCL,
                         cFocBK, cFocCL, cRebBK, cRebCL, cNetBK, cNetCL, cBK, cCL);
+                    CombineWaive(outT, cWaiveBK, cWaiveCL);
+                    cWaiveBK = 0m; cWaiveCL = 0m;
                     cRental = 0m; cGrand = 0m; cInv = "";
                     cFocBK = 0m; cFocCL = 0m; cRebBK = 0m; cRebCL = 0m;
                     cNetBK = 0m; cNetCL = 0m; cBK = 0m; cCL = 0m;
@@ -191,12 +209,24 @@ namespace ServiceContractPhotocopier.Classes
                 // so the percent is printed as the copies it comes to, and taken off NET. Leaving the
                 // column at 0 was making the customer's own sheet not add up: 2,900 x 0.0243 = 70.47
                 // against 69.06 charged, with nothing on the page to explain the difference.
-                decimal rebBK = RebateQty(Net(curBK, prvBK, focBK), Dec(s["RebateBK"]));
-                decimal rebCL = RebateQty(Net(curCL, prvCL, focCL), Dec(s["RebateCL"]));
+                // 1.5.0.17: usage in the units the line billed -- divided when the meter type says so;
+                // the raw counter difference, exactly as before, when it does not.
+                decimal useBK = ScpInvoiceBuilder.DivideUsage(curBK - prvBK, Dec(s["DivBK"]), DivRound(s["DivRoundBK"]));
+                decimal useCL = ScpInvoiceBuilder.DivideUsage(curCL - prvCL, Dec(s["DivCL"]), DivRound(s["DivRoundCL"]));
+                // 1.5.0.17: waived copies come off before the free copies and the rebate, as billed.
+                decimal wBK = ScpInvoiceBuilder.WaiveApplied(Dec(s["WaiveBK"]), useBK);
+                decimal wCL = ScpInvoiceBuilder.WaiveApplied(Dec(s["WaiveCL"]), useCL);
+                r["WaiveBK"] = wBK; r["WaiveCL"] = wCL;
+                r["WaiveReason"] = Str(s["WaiveReason"]);
+                r["WaivedBy"] = Str(s["WaivedBy"]);
+                useBK -= wBK; useCL -= wCL;
+                decimal rebBK = RebateQty(Net(useBK, focBK), Dec(s["RebateBK"]));
+                decimal rebCL = RebateQty(Net(useCL, focCL), Dec(s["RebateCL"]));
                 r["FixedRebateBKQty"] = rebBK;
                 r["FixedRebateCLQty"] = rebCL;
-                r["NetBK"] = Net(curBK, prvBK, focBK + rebBK);
-                r["NetCL"] = Net(curCL, prvCL, focCL + rebCL);
+                r["NetBK"] = Net(useBK, focBK + rebBK);
+                r["NetCL"] = Net(useCL, focCL + rebCL);
+                cWaiveBK += wBK; cWaiveCL += wCL;
                 decimal bkChg = Dec(s["BKCharges"]), clChg = Dec(s["CLCharges"]), rental = Dec(s["RentalAmt"]);
                 r["BKCharges"] = bkChg; r["CLCharges"] = clChg;
                 r["RentalAmt"] = 0m;      // rental rolls up to the contract's COMBINE row
@@ -227,7 +257,18 @@ namespace ServiceContractPhotocopier.Classes
                 AppendCombine(outT, curContract, cDebtor, cCust, cBranchless, cRental, cGrand, cInv,
                     year, month, monthEnd, cCurBK, cCurCL, cPrvBK, cPrvCL,
                     cFocBK, cFocCL, cRebBK, cRebCL, cNetBK, cNetCL, cBK, cCL);
+            if (curContract != null && combineAnchor != null) CombineWaive(outT, cWaiveBK, cWaiveCL);
             return outT;
+        }
+
+        /// <summary>1.5.0.17: the contract's ".C" row carries its machines' waived copies too, so the
+        /// row's subtraction still adds up to its NET.</summary>
+        private static void CombineWaive(DataTable outT, decimal waiveBK, decimal waiveCL)
+        {
+            if (outT.Rows.Count == 0) return;
+            DataRow c = outT.Rows[outT.Rows.Count - 1];
+            c["WaiveBK"] = waiveBK; c["WaiveCL"] = waiveCL;
+            c["WaiveReason"] = ""; c["WaivedBy"] = "";
         }
 
         /// <summary>
@@ -299,10 +340,19 @@ namespace ServiceContractPhotocopier.Classes
             return net * rebatePct / 100m;
         }
 
-        private static decimal Net(decimal current, decimal previous, decimal foc)
+        /// <summary>Usage less the free (and rebated) copies, never below 0. Usage is current -
+        /// previous, divided first when the meter type divides (DivideUsage returns 0 for a reading
+        /// that went backwards, which is what current - previous - foc floored at 0 gave before).</summary>
+        private static decimal Net(decimal usage, decimal foc)
         {
-            decimal n = current - previous - foc;
+            decimal n = usage - foc;
             return n < 0m ? 0m : n;
+        }
+
+        private static char DivRound(object v)
+        {
+            string s = v == null || v == DBNull.Value ? "" : Convert.ToString(v).Trim().ToUpperInvariant();
+            return s.Length > 0 ? s[0] : ScpInvoiceBuilder.DIVISOR_ROUND;
         }
 
         private static decimal Dec(object v) { return v == null || v == DBNull.Value ? 0m : Convert.ToDecimal(v); }

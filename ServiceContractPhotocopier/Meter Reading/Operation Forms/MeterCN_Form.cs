@@ -98,6 +98,12 @@ namespace ServiceContractPhotocopier
                 "ISNULL(lg.MinCharges,0) AS BilledMin, " +
                 "ISNULL(c.FOCResetUnit,'M') AS FOCResetUnit, ISNULL(c.FOCResetN,0) AS FOCResetN, " +
                 "ISNULL(m.TierMode,'T') AS TierMode, " +   // ATP-3: the meter's own tier rule
+                // 1.5.0.17: the meter type's "divide usage by N", so the engine re-runs in the same
+                // units the line was billed in (the log's Usage is the divided usage).
+                "ISNULL(mt.UsageDivisor,0) AS UsageDivisor, ISNULL(mt.UsageDivisorRounding,'R') AS UsageDivisorRounding, " +
+                // ...and the copies the invoice WAIVED, as billed (the log keeps them), so the engine
+                // re-run reproduces the billed charge and a correction never re-bills waived copies.
+                "ISNULL(lg.WaiveQty,0) AS WaiveQty, ISNULL(lg.WaiveReason,'') AS WaiveReason, " +
                 // The ladder key, resolved exactly as ScpBillingRows resolves it: a per-meter
                 // override beats the scheme code and is keyed '#<ItemMeterKey>'.
                 "CASE WHEN pm.ItemMeterKey IS NOT NULL " +
@@ -117,7 +123,7 @@ namespace ServiceContractPhotocopier
                 "  WHERE e.InvoicedDocKey = t.SalesInvoiceDocKey AND e.ItemMeterKey = t.ServiceItemMeterTypeKey " +
                 "  ORDER BY e.PeriodYear DESC, e.PeriodMonth DESC) me " +
                 "OUTER APPLY (SELECT TOP 1 l.LastReading, l.[Usage], l.UnitPrice, l.Charge, " +
-                "                    l.FOCQty, l.RebatePct, l.MinCharges " +
+                "                    l.FOCQty, l.RebatePct, l.MinCharges, l.WaiveQty, l.WaiveReason " +
                 "  FROM dbo.zSCP2_MeterReadingLog l " +
                 "  WHERE l.ItemMeterKey = t.ServiceItemMeterTypeKey AND l.Source='INVOICE' " +
                 "    AND l.DocNo='" + _invoiceDocNo.Replace("'", "''") + "' ORDER BY l.LogKey DESC) lg " +
@@ -291,6 +297,8 @@ namespace ServiceContractPhotocopier
                 DaysInBilledMonth(r));
             // Band by band or threshold, as the contract prices its tiers (ATP-3).
             ln.TierIncremental = Convert.ToString(r["TierMode"]).Trim().ToUpperInvariant() == "I";
+            ScpInvoiceBuilder.ReadDivisor(ln, r);   // 1.5.0.17
+            ScpInvoiceBuilder.ReadWaive(ln, r);     // 1.5.0.17: the waive as billed
             ScpInvoiceBuilder.ComputeCharge(ln, _ladders);
             effUnitPrice = ln.EffUnitPrice;
             return ln.Charge;

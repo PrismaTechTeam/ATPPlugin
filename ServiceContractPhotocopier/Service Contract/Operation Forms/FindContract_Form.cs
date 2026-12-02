@@ -70,7 +70,7 @@ namespace ServiceContractPhotocopier.ServiceContract.OperationForms
                 try { dpi = this.DeviceDpi; } catch { }
                 AutoCount.Images.IAutoCountImage img =
                     AutoCount.Images.ImageHelper.GetAutoCountImage(new System.Drawing.SizeF(dpi, dpi));
-                System.Drawing.Image find = img.GetLargeImage_Find();
+                System.Drawing.Image find = ServiceContractPhotocopier.Classes.ScpImage.Get(img, "GetLargeImage_Find");
                 if (find != null) this.IconOptions.Image = find;
             }
             catch { }   // an icon is cosmetic

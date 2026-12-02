@@ -862,10 +862,10 @@ namespace ServiceContractPhotocopier.ServiceContract.OperationForms
             mDn.Click += delegate { MeterMove(1); }; GrpMeters.Controls.Add(mDn); mDn.BringToFront();
             if (mimg != null)
             {
-                SetIcon(mIns, mimg.GetSmallImage_Insert());
-                SetIcon(mRem, mimg.GetSmallImage_Delete());
-                SetIcon(mUp, mimg.GetSmallImage_MoveUp());
-                SetIcon(mDn, mimg.GetSmallImage_MoveDown());
+                SetIcon(mIns, ServiceContractPhotocopier.Classes.ScpImage.Get(mimg, "GetSmallImage_Insert"));
+                SetIcon(mRem, ServiceContractPhotocopier.Classes.ScpImage.Get(mimg, "GetSmallImage_Delete"));
+                SetIcon(mUp, ServiceContractPhotocopier.Classes.ScpImage.Get(mimg, "GetSmallImage_MoveUp"));
+                SetIcon(mDn, ServiceContractPhotocopier.Classes.ScpImage.Get(mimg, "GetSmallImage_MoveDown"));
             }
 
             _chkMultiMachine = new DevExpress.XtraEditors.CheckEdit();
@@ -892,6 +892,31 @@ namespace ServiceContractPhotocopier.ServiceContract.OperationForms
             mMaint.Click += new EventHandler(BtnMeterMaintenance_Click);
             GrpMeters.Controls.Add(mMaint);
             mMaint.BringToFront();
+
+            // 1.5.0.17: the machine's meter history -- readings and waive entries together -- where a
+            // waive is recorded the day the technician reports it, so the next bill takes it off.
+            DevExpress.XtraEditors.SimpleButton mHist = new DevExpress.XtraEditors.SimpleButton();
+            mHist.Text = "Readings && Waives...";
+            mHist.ToolTip = "This machine's meter readings and waive entries; add or cancel a waive";
+            mHist.Location = new System.Drawing.Point(160, 25);
+            mHist.Size = new System.Drawing.Size(150, 24);
+            mHist.Click += delegate
+            {
+                if (_data.ItemKey <= 0)
+                {
+                    DevExpress.XtraEditors.XtraMessageBox.Show("Save the machine first -- its meters need to exist before a waive can be recorded.",
+                        "Readings & Waives");
+                    return;
+                }
+                using (ServiceContractPhotocopier.MeterReading.OperationForms.MeterReadingHistory_Form h =
+                    new ServiceContractPhotocopier.MeterReading.OperationForms.MeterReadingHistory_Form(
+                        _db, _data.ItemKey, _data.ServiceItemNo ?? "", _data.SerialNumber ?? "", ""))
+                {
+                    h.ShowDialog(this);
+                }
+            };
+            GrpMeters.Controls.Add(mHist);
+            mHist.BringToFront();
 
             // A rented machine always carries a rental meter, so asking for the meter is asking the
             // same question twice. Tick this and the row appears already typed, roled and described
@@ -2422,10 +2447,10 @@ namespace ServiceContractPhotocopier.ServiceContract.OperationForms
             {
                 float dpi = 96f; try { dpi = this.DeviceDpi; } catch { }
                 AutoCount.Images.IAutoCountImage img = AutoCount.Images.ImageHelper.GetAutoCountImage(new System.Drawing.SizeF(dpi, dpi));
-                _barDemoFill.ImageOptions.Image = img.GetLargeImage_Refresh();
-                _barDemoFill.ImageOptions.LargeImage = img.GetLargeImage_Refresh();
-                _barChangeOwner.ImageOptions.Image = img.GetLargeImage_Edit();
-                _barChangeOwner.ImageOptions.LargeImage = img.GetLargeImage_Edit();
+                _barDemoFill.ImageOptions.Image = ServiceContractPhotocopier.Classes.ScpImage.Get(img, "GetLargeImage_Refresh");
+                _barDemoFill.ImageOptions.LargeImage = ServiceContractPhotocopier.Classes.ScpImage.Get(img, "GetLargeImage_Refresh");
+                _barChangeOwner.ImageOptions.Image = ServiceContractPhotocopier.Classes.ScpImage.Get(img, "GetLargeImage_Edit");
+                _barChangeOwner.ImageOptions.LargeImage = ServiceContractPhotocopier.Classes.ScpImage.Get(img, "GetLargeImage_Edit");
             }
             catch { }
             _barDemoFill.RibbonStyle = DevExpress.XtraBars.Ribbon.RibbonItemStyles.Large;
@@ -3574,10 +3599,10 @@ namespace ServiceContractPhotocopier.ServiceContract.OperationForms
             bDn.Click += delegate { ItemSpMove(1); }; bar.Controls.Add(bDn);
             if (tbimg != null)
             {
-                SetIcon(bIns, tbimg.GetSmallImage_Insert());
-                SetIcon(bRem, tbimg.GetSmallImage_Delete());
-                SetIcon(bUp, tbimg.GetSmallImage_MoveUp());
-                SetIcon(bDn, tbimg.GetSmallImage_MoveDown());
+                SetIcon(bIns, ServiceContractPhotocopier.Classes.ScpImage.Get(tbimg, "GetSmallImage_Insert"));
+                SetIcon(bRem, ServiceContractPhotocopier.Classes.ScpImage.Get(tbimg, "GetSmallImage_Delete"));
+                SetIcon(bUp, ServiceContractPhotocopier.Classes.ScpImage.Get(tbimg, "GetSmallImage_MoveUp"));
+                SetIcon(bDn, ServiceContractPhotocopier.Classes.ScpImage.Get(tbimg, "GetSmallImage_MoveDown"));
             }
 
             parent.Controls.Add(grp);

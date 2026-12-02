@@ -667,8 +667,9 @@ namespace ServiceContractPhotocopier.Classes
                 "INSERT INTO dbo.zSCP2_Contract " +
                 "(ContractNo, DebtorCode, [Description], BillingFormatCode, UseNewLayout, " +
                 " MachineLineShows, RentalLineMode, MeterLineMode, BillingMode, BillingDay, " +
-                " ContractDate, ServiceStartDate, ServiceExpiryDate, RentalSeparateInvoice, Inactive, " +
+                " ContractDate, ServiceStartDate, ServiceExpiryDate, RentalSeparateInvoice, RentalLumpSum, Inactive, " +
                 " FOCResetUnit, FOCResetN, BillOnMonthEnd, RentalBillingDay, PeriodFollowContract, StrategyCode, " +
+                " ShowModelOnLine, ShowSerialOnLine, ShowUnitsOnLine, ShowReadingsOnLine, " +
                 " CreatedBy, ModifiedBy, Created, Modified, LastModified) " +
                 // How they bill it, as the starting point.
                 //
@@ -681,8 +682,9 @@ namespace ServiceContractPhotocopier.Classes
                 //
                 // The named Billing Format is NOT taken: a format is a name in their book. What a
                 // format SETS comes across instead, so the shape matches without borrowing the name.
-                "VALUES (@no, @deb, @desc, '', 'Y', @shows, @rlm, @mlm, @bm, @bday, GETDATE(), @sd, @ed, @rsep, 'N', " +
+                "VALUES (@no, @deb, @desc, '', 'Y', @shows, @rlm, @mlm, @bm, @bday, GETDATE(), @sd, @ed, @rsep, @lump, 'N', " +
                 " @focu, @focn, @eom, @rday, @pfc, @strat, " +
+                " @smodel, @sserial, @sunits, @sread, " +
                 " @who, @who, GETDATE(), GETDATE(), GETDATE()); " +
                 "SELECT CAST(SCOPE_IDENTITY() AS bigint);", cn, tx))
             {
@@ -696,7 +698,13 @@ namespace ServiceContractPhotocopier.Classes
                 cmd.Parameters.AddWithValue("@rlm", src == null ? "S" : src.RentalLineMode);
                 cmd.Parameters.AddWithValue("@mlm", src == null ? "S" : src.MeterLineMode);
                 cmd.Parameters.AddWithValue("@rsep", src == null ? "N" : src.RentalSeparateInvoice);
+                cmd.Parameters.AddWithValue("@lump", src == null ? "N" : src.RentalLumpSum);
                 cmd.Parameters.AddWithValue("@shows", src == null ? "L" : src.MachineLineShows);
+                // What prints under each charge -- their customer asked them for it, so ours gets it too.
+                cmd.Parameters.AddWithValue("@smodel", src == null ? "Y" : src.ShowModelOnLine);
+                cmd.Parameters.AddWithValue("@sserial", src == null ? "Y" : src.ShowSerialOnLine);
+                cmd.Parameters.AddWithValue("@sunits", src == null ? "Y" : src.ShowUnitsOnLine);
+                cmd.Parameters.AddWithValue("@sread", src == null ? "Y" : src.ShowReadingsOnLine);
                 cmd.Parameters.AddWithValue("@bday", src == null ? 1 : src.BillingDay);
                 // When their free copies start again, month-end billing, the rental's own day, and the
                 // period following the start (29/9: everything of the deal comes across).

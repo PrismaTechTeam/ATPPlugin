@@ -194,13 +194,13 @@ namespace ServiceContractPhotocopier.Classes.BaseForms
                 try { dpi = this.DeviceDpi; } catch { }
                 AutoCount.Images.IAutoCountImage img =
                     AutoCount.Images.ImageHelper.GetAutoCountImage(new SizeF(dpi, dpi));
-                BtnAdd.ImageOptions.Image = img.GetLargeImage_New();
-                BtnEdit.ImageOptions.Image = img.GetLargeImage_Edit();
-                BtnSave.ImageOptions.Image = img.GetLargeImage_Save();
-                BtnCancel.ImageOptions.Image = img.GetLargeImage_Cancel();
-                BtnDelete.ImageOptions.Image = img.GetLargeImage_Delete2();
-                BtnRefresh.ImageOptions.Image = img.GetLargeImage_Refresh();
-                BtnExit.ImageOptions.Image = img.GetLargeImage_Close();
+                BtnAdd.ImageOptions.Image = ServiceContractPhotocopier.Classes.ScpImage.Get(img, "GetLargeImage_New");
+                BtnEdit.ImageOptions.Image = ServiceContractPhotocopier.Classes.ScpImage.Get(img, "GetLargeImage_Edit");
+                BtnSave.ImageOptions.Image = ServiceContractPhotocopier.Classes.ScpImage.Get(img, "GetLargeImage_Save");
+                BtnCancel.ImageOptions.Image = ServiceContractPhotocopier.Classes.ScpImage.Get(img, "GetLargeImage_Cancel");
+                BtnDelete.ImageOptions.Image = ServiceContractPhotocopier.Classes.ScpImage.Get(img, "GetLargeImage_Delete2");
+                BtnRefresh.ImageOptions.Image = ServiceContractPhotocopier.Classes.ScpImage.Get(img, "GetLargeImage_Refresh");
+                BtnExit.ImageOptions.Image = ServiceContractPhotocopier.Classes.ScpImage.Get(img, "GetLargeImage_Close");
             }
             catch { }   // icons are cosmetic — never block the form
         }

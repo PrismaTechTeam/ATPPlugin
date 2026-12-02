@@ -48,9 +48,9 @@ namespace ServiceContractPhotocopier.MeterReading.OperationForms
                 try { dpi = this.DeviceDpi; } catch { }
                 AutoCount.Images.IAutoCountImage img =
                     AutoCount.Images.ImageHelper.GetAutoCountImage(new System.Drawing.SizeF(dpi, dpi));
-                SetBtnAcIcon(this.BtnInquiry, img.GetLargeImage_Inquiry());
-                SetBtnAcIcon(this.BtnPreview, img.GetLargeImage_Preview());
-                SetBtnAcIcon(this.BtnDesign, img.GetLargeImage_Edit());
+                SetBtnAcIcon(this.BtnInquiry, ServiceContractPhotocopier.Classes.ScpImage.Get(img, "GetLargeImage_Inquiry"));
+                SetBtnAcIcon(this.BtnPreview, ServiceContractPhotocopier.Classes.ScpImage.Get(img, "GetLargeImage_Preview"));
+                SetBtnAcIcon(this.BtnDesign, ServiceContractPhotocopier.Classes.ScpImage.Get(img, "GetLargeImage_Edit"));
             }
             catch { }   // icons are cosmetic -- never block the form over an image lookup
             // AutoCount's own "Export" image is a barcode, which says nothing about a spreadsheet.

@@ -1555,12 +1555,12 @@ namespace ServiceContractPhotocopier.StockRequest.OperationForms
                 try { dpi = this.DeviceDpi; } catch { }
                 AutoCount.Images.IAutoCountImage img =
                     AutoCount.Images.ImageHelper.GetAutoCountImage(new System.Drawing.SizeF(dpi, dpi));
-                SetBtnAcIcon(this.BtnRefresh, img.GetLargeImage_Refresh());
-                SetBtnAcIcon(this.BtnGenerateSIST, img.GetLargeImage_New());
-                SetBtnAcIcon(this.BtnMarkIgnore, img.GetLargeImage_Cancel());
-                SetBtnAcIcon(this.BtnSettings, img.GetLargeImage_Options());
-                SetBtnAcIcon(this.BtnViewLog, img.GetLargeImage_View());
-                SetBtnAcIcon(_btnApproveChange, img.GetLargeImage_Approve());
+                SetBtnAcIcon(this.BtnRefresh, ServiceContractPhotocopier.Classes.ScpImage.Get(img, "GetLargeImage_Refresh"));
+                SetBtnAcIcon(this.BtnGenerateSIST, ServiceContractPhotocopier.Classes.ScpImage.Get(img, "GetLargeImage_New"));
+                SetBtnAcIcon(this.BtnMarkIgnore, ServiceContractPhotocopier.Classes.ScpImage.Get(img, "GetLargeImage_Cancel"));
+                SetBtnAcIcon(this.BtnSettings, ServiceContractPhotocopier.Classes.ScpImage.Get(img, "GetLargeImage_Options"));
+                SetBtnAcIcon(this.BtnViewLog, ServiceContractPhotocopier.Classes.ScpImage.Get(img, "GetLargeImage_View"));
+                SetBtnAcIcon(_btnApproveChange, ServiceContractPhotocopier.Classes.ScpImage.Get(img, "GetLargeImage_Approve"));
             }
             catch { }   // icons are cosmetic — never block the form over an image lookup
             // Filter/Reset are the small 28px buttons inside Filter Options — the 32px toolbar icons

@@ -19,6 +19,8 @@ namespace ServiceContractPhotocopier.Classes
         public const string SOURCE_STRATEGY_APPLY = "STRATEGY-APPLY";
         public const string SOURCE_RENTAL = "RENTAL";
         public const string SOURCE_OWNERSHIP = "OWNERSHIP";
+        public const string SOURCE_RENEWAL = "RENEWAL";      // ScpContractRenewal.Apply (ChangeSetId = RenewalId)
+        public const string SOURCE_REPLACE = ScpMachineReplace.SOURCE;   // "REPLACE": ScpMachineReplace.Apply / RecordPast
 
         // Every audited zSCP2_Contract column: UpdateContract's set + SaveMoreHeader's set + v5's two.
         private static readonly string[] Cols = new string[]
@@ -94,6 +96,15 @@ namespace ServiceContractPhotocopier.Classes
             long? itemKey, long? itemMeterKey, Guid changeSet, string source,
             string field, string oldValue, string newValue)
         {
+            WriteRow(cn, tx, contractKey, contractNo, itemKey, itemMeterKey, changeSet, source, field, oldValue, newValue, null);
+        }
+
+        /// <summary>The same, by a named user (null = the logged-in AutoCount user) -- a tool that has no
+        /// session (phase 3's renewals.exe) says who it is.</summary>
+        public static void WriteRow(SqlConnection cn, SqlTransaction tx, long contractKey, string contractNo,
+            long? itemKey, long? itemMeterKey, Guid changeSet, string source,
+            string field, string oldValue, string newValue, string changedBy)
+        {
             try
             {
                 using (SqlCommand cmd = new SqlCommand(
@@ -110,7 +121,7 @@ namespace ServiceContractPhotocopier.Classes
                     cmd.Parameters.AddWithValue("@f", field ?? "");
                     cmd.Parameters.AddWithValue("@o", (object)oldValue ?? DBNull.Value);
                     cmd.Parameters.AddWithValue("@n", (object)newValue ?? DBNull.Value);
-                    cmd.Parameters.AddWithValue("@by", CurrentUser());
+                    cmd.Parameters.AddWithValue("@by", string.IsNullOrEmpty(changedBy) ? CurrentUser() : changedBy);
                     cmd.ExecuteNonQuery();
                 }
             }

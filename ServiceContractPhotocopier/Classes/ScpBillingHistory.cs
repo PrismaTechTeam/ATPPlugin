@@ -22,6 +22,11 @@ namespace ServiceContractPhotocopier.Classes
                     "SELECT iv.DocKey, iv.DocNo AS [Invoice No], iv.DocDate AS [Invoice Date], " +
                     "RIGHT('0' + CAST(me.PeriodMonth AS VARCHAR(2)), 2) + '/' + CAST(me.PeriodYear AS VARCHAR(4)) AS [Period], " +
                     "ISNULL(iv.NetTotal, 0) AS [Amount], " +
+                    // Rental Consolidation: who the invoice went to, and the consolidation's name when it
+                    // is a consolidated rental invoice (PPD MERSING) -- a machine's rent can be billed to
+                    // another customer than its contract's.
+                    "iv.DebtorCode AS [Billed To], " +
+                    "ISNULL(MAX(cx.ConsolName), '') AS [Consolidation], " +
                     "CASE WHEN ISNULL(iv.Cancelled,'F') = 'T' THEN 'YES' ELSE '' END AS [Cancelled], " +
                     // #10: live CNs correcting this invoice (matched by OurInvoiceNo), comma-joined.
                     "ISNULL(STUFF((SELECT ', ' + c.DocNo FROM dbo.CN c " +
@@ -29,16 +34,27 @@ namespace ServiceContractPhotocopier.Classes
                     "  ORDER BY c.DocDate, c.DocNo FOR XML PATH('')), 1, 2, ''), '') AS [CN], " +
                     "COUNT(DISTINCT me.ItemMeterKey) AS [Meters], " +
                     "MAX(ISNULL(me.StrategyCode, '')) AS [Strategy], " +
+                    // 1.5.0.17: copies waived on this invoice, why, and who waived them (the
+                    // invoice's own log rows, so a later edit cannot rewrite them).
+                    "ISNULL((SELECT SUM(ISNULL(wl.WaiveQty,0)) FROM dbo.zSCP2_MeterReadingLog wl " +
+                    "  WHERE wl.DocNo = iv.DocNo AND wl.Source = 'INVOICE'), 0) AS [Waived], " +
+                    "ISNULL(STUFF((SELECT DISTINCT '; ' + wl2.WaiveReason + ISNULL(' (' + wl2.EditedBy + ')','') " +
+                    "  FROM dbo.zSCP2_MeterReadingLog wl2 WHERE wl2.DocNo = iv.DocNo AND wl2.Source = 'INVOICE' " +
+                    "  AND ISNULL(wl2.WaiveQty,0) > 0 FOR XML PATH('')), 1, 2, ''), '') AS [Waive Reason], " +
                     "MAX(me.InvoicedAt) AS [Generated At], " +
                     "MAX(el.LastEmailAt) AS [Emailed] " +
                     "FROM dbo.zSCP2_MeterEntry me " +
                     "JOIN dbo.zSCP2_ItemMeter m ON m.ItemMeterKey = me.ItemMeterKey " +
                     "JOIN dbo.zSCP2_Item i ON i.ItemKey = m.ItemKey " +
                     "JOIN dbo.IV iv ON iv.DocKey = me.InvoicedDocKey " +
+                    "OUTER APPLY (SELECT TOP 1 rc.ConsolName FROM dbo.zSCP2_RentalConsolItem rci " +
+                    "  JOIN dbo.zSCP2_RentalConsol rc ON rc.ConsolKey = rci.ConsolKey " +
+                    "  WHERE rci.ItemKey = i.ItemKey AND rc.DebtorCode = iv.DebtorCode " +
+                    "    AND iv.Description = N'Rental- [' + rc.ConsolName + N']') cx " +
                     "LEFT JOIN (SELECT DocKey, MAX(SentAt) AS LastEmailAt FROM dbo.zSCP2_EmailLog GROUP BY DocKey) el " +
                     "  ON el.DocKey = iv.DocKey " +
                     "WHERE me.InvoicedDocKey IS NOT NULL AND " + filterCol + " = " + key + " " +
-                    "GROUP BY iv.DocKey, iv.DocNo, iv.DocDate, iv.NetTotal, iv.Cancelled, me.PeriodYear, me.PeriodMonth " +
+                    "GROUP BY iv.DocKey, iv.DocNo, iv.DocDate, iv.NetTotal, iv.Cancelled, iv.DebtorCode, me.PeriodYear, me.PeriodMonth " +
                     "ORDER BY me.PeriodYear DESC, me.PeriodMonth DESC, iv.DocNo DESC", false);
             }
             catch { return Empty(); }
@@ -53,10 +69,14 @@ namespace ServiceContractPhotocopier.Classes
             dt.Columns.Add("Invoice Date", typeof(DateTime));
             dt.Columns.Add("Period", typeof(string));
             dt.Columns.Add("Amount", typeof(decimal));
+            dt.Columns.Add("Billed To", typeof(string));
+            dt.Columns.Add("Consolidation", typeof(string));
             dt.Columns.Add("Cancelled", typeof(string));
             dt.Columns.Add("CN", typeof(string));
             dt.Columns.Add("Meters", typeof(int));
             dt.Columns.Add("Strategy", typeof(string));
+            dt.Columns.Add("Waived", typeof(decimal));
+            dt.Columns.Add("Waive Reason", typeof(string));
             dt.Columns.Add("Generated At", typeof(DateTime));
             dt.Columns.Add("Emailed", typeof(DateTime));
             return dt;

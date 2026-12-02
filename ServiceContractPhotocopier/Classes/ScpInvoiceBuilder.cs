@@ -25,7 +25,31 @@ namespace ServiceContractPhotocopier.Classes
         public string ColorLabel = "";   // "Black" or "Colour"
         public decimal Last;
         public decimal Current;
+        /// <summary>The usage everything is priced on: FOC, tiers, rebate and the minimum all work on
+        /// this. Current - Last, divided by <see cref="UsageDivisor"/> when the meter type has one.</summary>
         public decimal Usage;
+        /// <summary>Current - Last before any divide (never below 0). Equal to <see cref="Usage"/>
+        /// unless the meter type divides its usage.</summary>
+        public decimal RawUsage;
+        /// <summary>1.5.0.17: the meter type's "Divide usage by" -- a plotter counted in A4 and billed
+        /// per A1 divides by 8. 0 or 1 = no divide (every meter type until someone sets one).</summary>
+        public decimal UsageDivisor;
+        /// <summary>How the divided usage rounds to whole copies: 'R' half up, 'U' up, 'D' down.</summary>
+        public char UsageDivisorRounding = ScpInvoiceBuilder.DIVISOR_ROUND;
+        /// <summary>1.5.0.17: copies the operator waived for THIS period (zSCP2_MeterEntry.WaiveQty),
+        /// in usage units -- after any divide. The reading and <see cref="Usage"/> stay the truth;
+        /// the waive only takes copies off what is billed.</summary>
+        public decimal WaiveQty;
+        /// <summary>Why they were waived -- printed on the invoice beside the waived copies.</summary>
+        public string WaiveReason = "";
+        /// <summary>The waive actually applied: WaiveQty, capped at the usage (set by ComputeCharge).</summary>
+        public decimal WaivedQty;
+        /// <summary>The operator's remark for the period -- the reason a PUMS reading was replaced.</summary>
+        public string EntryRemark = "";
+        /// <summary>Who last set the remark / override.</summary>
+        public string EditedBy = "";
+        /// <summary>Who entered the waive entries this line takes (", "-joined).</summary>
+        public string WaiveBy = "";
         public decimal Rate;
         public decimal MinCharges;
         public decimal Foc;
@@ -91,6 +115,11 @@ namespace ServiceContractPhotocopier.Classes
         /// Qty column does not already say it: a rental bills machines, a meter bills copies.</summary>
         public bool ShowUnits = true;
 
+        /// <summary>Does a meter charge print the readings behind its usage -- Current, Previous,
+        /// the serials it merges, FOC and Usage? Off, the line keeps its Qty and price and prints
+        /// only the charge (v22).</summary>
+        public bool ShowReadings = true;
+
         /// <summary>Which line this machine's BLACK and COLOUR print on. Separate from the rental's
         /// group because the two questions have different answers: one agreed rental across the
         /// fleet while every machine still bills its own copies is the commonest deal here.</summary>
@@ -152,6 +181,19 @@ namespace ServiceContractPhotocopier.Classes
         // DISPLAY ONLY — stamps, staging and the reading log always keep the real audit dates.
         public DateTime? PeriodStart;
         public DateTime? PeriodEnd;
+
+        /// <summary>Rental Consolidation: the consolidation this machine's RENTAL / WAIVE line bills on
+        /// (0 = none) -- from the row, so the run list and the invoice agree. Set on rental and waive
+        /// lines only; usage and minimums never move.</summary>
+        public long ConsolKey;
+        /// <summary>Set when ScpRentalConsol.Consolidate has put the line on the consolidated invoice:
+        /// 'M' one rental line per machine, 'T' one total line. '\0' = the line was not moved.</summary>
+        public char ConsolLineMode;
+        /// <summary>The consolidation's name, once the line is on its invoice.</summary>
+        public string ConsolName = "";
+        /// <summary>What the machine's rental line says after "MONTHLY RENTAL (n/N)" on the consolidated
+        /// invoice -- Master Accounting prints the school ("SK TENGGAROH 3").</summary>
+        public string ConsolLineText = "";
     }
 
     /// <summary>
@@ -192,7 +234,7 @@ namespace ServiceContractPhotocopier.Classes
         {
             if (ln.IsFlat)
             {
-                ln.Usage = 0m; ln.BillCopies = 0m;
+                ln.Usage = 0m; ln.RawUsage = 0m; ln.BillCopies = 0m; ln.WaivedQty = 0m;
                 if (ln.RentalMonthsBilled > 1)
                 {
                     // ATP-10: a machine that joined a prepaid contract after the bill that should have
@@ -225,9 +267,17 @@ namespace ServiceContractPhotocopier.Classes
                 return;
             }
 
-            decimal usage = ln.Current - ln.Last;
-            if (usage < 0m) usage = 0m;
+            // Current - Last, divided when the meter type says so (1.5.0.17). Everything below --
+            // FOC, ladder, rebate, minimum -- works on the divided usage, the order Master Accounting
+            // used: 5,423 / 8 = 678, less 100 free = 578 x 3.00.
+            decimal usage = MeterUsage(ln);
             ln.Usage = usage;
+            // 1.5.0.17: waived copies come off FIRST and are not billed at all. Usage stays the true
+            // count (the log and the invoice print it); FOC, the ladder band, the rebate and the
+            // minimum all work on what is left. A waive never takes a line below its minimum
+            // charge -- it removes copies, not the meter's minimum.
+            ln.WaivedQty = WaiveApplied(ln.WaiveQty, usage);
+            usage -= ln.WaivedQty;
 
             // Billed copies + effective per-copy price:
             //   (a) multi-price ladder -> the band the month REACHED prices the lot (threshold), or,
@@ -324,6 +374,112 @@ namespace ServiceContractPhotocopier.Classes
             return newMoneyRules ? Math.Round(v, 2, MidpointRounding.AwayFromZero) : Math.Round(v, 2);
         }
 
+        // ---- 1.5.0.17: "divide usage by N" ---------------------------------------------------------
+        //
+        // A plotter counts A4 sheets; its deal is priced per A1, which is 8 A4. Master Accounting had
+        // nowhere to say so, so every month the staff divided by hand and typed the sum into the line
+        // ("Meter Charges Usage : 678 (5423/8)" on MR2610.1577). The divisor lives on the METER TYPE
+        // (zSCP_MeterType.UsageDivisor), because it is a property of what the meter counts, and every
+        // path that turns readings into usage goes through MeterUsage below so they cannot disagree.
+
+        /// <summary>Round half up (Master Accounting's 2026 invoices fit this best).</summary>
+        public const char DIVISOR_ROUND = 'R';
+        /// <summary>Round up: any part of a sheet counts as a sheet.</summary>
+        public const char DIVISOR_UP = 'U';
+        /// <summary>Round down: only whole sheets count.</summary>
+        public const char DIVISOR_DOWN = 'D';
+
+        /// <summary>Does this divisor actually divide? NULL/0/1 mean "no" -- every meter type that
+        /// existed before the setting.</summary>
+        public static bool IsDivisor(decimal divisor)
+        {
+            return divisor > 0m && divisor != 1m;
+        }
+
+        /// <summary>The usage a raw count bills as: raw / N rounded to whole copies by the meter type's
+        /// rule. No divisor = the raw count, untouched (not even rounded), so nothing that bills today
+        /// moves by a copy.</summary>
+        public static decimal DivideUsage(decimal raw, decimal divisor, char rounding)
+        {
+            if (raw < 0m) return 0m;
+            if (raw == 0m || !IsDivisor(divisor)) return raw;   // raw itself, even its 0.00
+            decimal q = raw / divisor;
+            switch (char.ToUpperInvariant(rounding))
+            {
+                case DIVISOR_UP: return Math.Ceiling(q);
+                case DIVISOR_DOWN: return Math.Floor(q);
+                default: return Math.Round(q, 0, MidpointRounding.AwayFromZero);
+            }
+        }
+
+        /// <summary>THE reading-to-usage step: Current - Last (never below 0), stored on the line as
+        /// <see cref="MeterBillLine.RawUsage"/>, then divided when the meter type says so.</summary>
+        public static decimal MeterUsage(MeterBillLine ln)
+        {
+            decimal raw = ln.Current - ln.Last;
+            if (raw < 0m) raw = 0m;
+            ln.RawUsage = raw;
+            return DivideUsage(raw, ln.UsageDivisor, ln.UsageDivisorRounding);
+        }
+
+        /// <summary>Copies the meter type's divisor + rounding from a row onto a line. Tolerant of rows
+        /// that do not carry the columns (they then bill exactly as before).</summary>
+        public static void ReadDivisor(MeterBillLine ln, System.Data.DataRow r)
+        {
+            if (ln == null || r == null) return;
+            System.Data.DataColumnCollection cols = r.Table.Columns;
+            ln.UsageDivisor = 0m;
+            ln.UsageDivisorRounding = DIVISOR_ROUND;
+            if (cols.Contains("UsageDivisor") && r["UsageDivisor"] != DBNull.Value)
+            {
+                decimal d;
+                if (decimal.TryParse(Convert.ToString(r["UsageDivisor"], System.Globalization.CultureInfo.InvariantCulture),
+                        System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out d))
+                    ln.UsageDivisor = d;
+            }
+            if (cols.Contains("UsageDivisorRounding") && r["UsageDivisorRounding"] != DBNull.Value)
+            {
+                string s = Convert.ToString(r["UsageDivisorRounding"]).Trim().ToUpperInvariant();
+                if (s.Length > 0 && (s[0] == DIVISOR_UP || s[0] == DIVISOR_DOWN)) ln.UsageDivisorRounding = s[0];
+            }
+        }
+
+        /// <summary>The waive a line can take: the entered qty, never below 0 and never more than the
+        /// usage (a reading corrected downwards cannot leave a negative bill).</summary>
+        public static decimal WaiveApplied(decimal waiveQty, decimal usage)
+        {
+            if (waiveQty <= 0m || usage <= 0m) return 0m;
+            return waiveQty > usage ? usage : waiveQty;
+        }
+
+        /// <summary>Copies the period's waive and remark from a row (the staged reading's
+        /// WaiveQty / WaiveReason / EntryRemark / EditedBy). Rows without the columns waive nothing.</summary>
+        public static void ReadWaive(MeterBillLine ln, System.Data.DataRow r)
+        {
+            if (ln == null || r == null) return;
+            System.Data.DataColumnCollection cols = r.Table.Columns;
+            ln.WaiveQty = 0m; ln.WaiveReason = ""; ln.EntryRemark = ""; ln.EditedBy = "";
+            if (cols.Contains("WaiveQty") && r["WaiveQty"] != DBNull.Value)
+            {
+                decimal w;
+                if (decimal.TryParse(Convert.ToString(r["WaiveQty"], System.Globalization.CultureInfo.InvariantCulture),
+                        System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out w))
+                    ln.WaiveQty = w;
+            }
+            if (cols.Contains("WaiveReason") && r["WaiveReason"] != DBNull.Value) ln.WaiveReason = Convert.ToString(r["WaiveReason"]).Trim();
+            if (cols.Contains("EntryRemark") && r["EntryRemark"] != DBNull.Value) ln.EntryRemark = Convert.ToString(r["EntryRemark"]).Trim();
+            if (cols.Contains("EditedBy") && r["EditedBy"] != DBNull.Value) ln.EditedBy = Convert.ToString(r["EditedBy"]).Trim();
+            ln.WaiveBy = cols.Contains("WaiveBy") && r["WaiveBy"] != DBNull.Value ? Convert.ToString(r["WaiveBy"]).Trim() : "";
+        }
+
+        /// <summary>"(5423/8)" -- the division behind a usage, Master Accounting's own wording. Empty
+        /// when nothing was divided.</summary>
+        public static string DivisionText(decimal raw, decimal divisor)
+        {
+            if (!IsDivisor(divisor)) return "";
+            return "(" + Num(raw) + "/" + divisor.ToString("0.####", System.Globalization.CultureInfo.InvariantCulture) + ")";
+        }
+
         /// <summary>
         /// Builds (but does NOT save) an Invoice document from the given billable lines.
         /// LEGACY FORMAT — mirrors how the customer's V8 book created meter invoices (verified against
@@ -385,6 +541,7 @@ namespace ServiceContractPhotocopier.Classes
             doc.DebtorCode = debtorCode;
             doc.DocDate = docDate;
             doc.Description = description;
+            ScpLineTax lineTax = ScpLineTax.ForDebtor(db, debtorCode);
             // THREE different fields, and only one of them is the box labelled "Ref" on AutoCount's
             // invoice screen — that one is IV.Ref. We were writing RefDocNo (IV.RefDocNo) and Remark1,
             // both of which held the offline tracking id correctly and neither of which the operator
@@ -467,7 +624,8 @@ namespace ServiceContractPhotocopier.Classes
                     // by position. On any other layout it prints as a wall of raw numbers, and the
                     // human-readable reading rows below the charge already say the same thing — so
                     // it is off unless a design that parses it is in use.
-                    block = legacyDataBlock ? ComposeBreakdown(ln, readingDate) : "";
+                    // The block is the readings again, so the v22 tick silences it too.
+                    block = legacyDataBlock && ln.ShowReadings ? ComposeBreakdown(ln, readingDate) : "";
 
                 // Charge row (NET convention): Qty = billed copies (usage - FOC), UnitPrice = the resolved
                 // per-copy price (multi-price tier or flat rate), Rebate % as a line discount — so the line
@@ -507,6 +665,8 @@ namespace ServiceContractPhotocopier.Classes
                 // every one of them.
                 AutoCount.Invoicing.Sales.Invoice.InvoiceDetail dtl = doc.AddDetail();
                 if (!string.IsNullOrEmpty(ln.ACItemCode)) dtl.ItemCode = ln.ACItemCode;
+                List<AutoCount.Invoicing.Sales.Invoice.InvoiceDetail> chargeRows =
+                    new List<AutoCount.Invoicing.Sales.Invoice.InvoiceDetail> { dtl };
                 dtl.Description = Fit(descLines[0]);
                 // What the row prints is ScpFoldedLine's decision, in ONE place. This used to be a
                 // second copy of the same three cases, and the copies drifted: a merged WAIVE is
@@ -519,8 +679,23 @@ namespace ServiceContractPhotocopier.Classes
                 //   merged minimum / waive : a SUM of separate amounts -> qty 1, price = the sum
                 //   flat (rental, min)     : qty = machines sharing the row, price = per-unit
                 //   usage                  : qty = billable copies, priced once at the shared rate
+                // A lump-sum rental is one month of the whole fleet: 1 MTH at the total. AutoCount takes
+                // only a UOM the item has, so the rental item is given MTH first when it lacks one.
+                //
+                // The UOM goes on BEFORE Qty and Unit Price (1.5.0.17). AutoCount's UOM change re-prices
+                // the row from the item's own price for that UOM, which is empty, so setting it after
+                // the price wiped the price: the October replay saved CSSI 3664 as 1 MTH x 0.00 where
+                // the engine had worked out 485.44 (3664, 3770 and 3882 -- RM 5,832.44 billed as 0).
+                if (row.IsLumpSum && !string.IsNullOrEmpty(ln.ACItemCode)
+                    && EnsureItemUom(db, ln.ACItemCode, ScpFoldedLine.LUMP_SUM_UOM))
+                    dtl.UOM = ScpFoldedLine.LUMP_SUM_UOM;
                 dtl.Qty = row.PrintQty;
                 dtl.UnitPrice = row.PrintUnitPrice;
+                // Rental Consolidation, one total line: what the machines' rents add up to, stated. Machines
+                // at different rents print an average price that does not multiply back to the cent.
+                if (row.IsMerged && ln.ConsolKey > 0 && ln.ConsolLineMode == ScpRentalConsol.LINE_TOTAL
+                    && ln.IsFlat && !ln.IsWaiveMeter && !ln.IsCommittedMin)
+                    dtl.SubTotal = row.PrintAmount;
                 if (!(row.IsMerged && (ln.IsCommittedMin || ln.IsWaiveMeter))
                     && !(minBilled || ln.IsFlat || ln.BillCopies <= 0m))
                 {
@@ -541,7 +716,7 @@ namespace ServiceContractPhotocopier.Classes
                 if (!ln.IsFlat)
                 {
                     decimal focCol = row.IsMerged ? row.FocApplied
-                                                  : (ln.Usage - ln.BillCopies - ln.RebateQty);
+                                                  : (ln.Usage - ln.WaivedQty - ln.BillCopies - ln.RebateQty);
                     if (focCol < 0m) focCol = 0m;
                     if (focCol > 0m) dtl.FOCQty = focCol;
                 }
@@ -570,6 +745,7 @@ namespace ServiceContractPhotocopier.Classes
                             if (!string.IsNullOrEmpty(ln.ACItemCode)) bd.ItemCode = ln.ACItemCode;
                             if (!string.IsNullOrEmpty(lineDept)) bd.DeptNo = lineDept;
                             if (!string.IsNullOrEmpty(lineProj)) bd.ProjNo = lineProj;
+                            chargeRows.Add(bd);
                         }
                         bd.Description = Fit(descLines[0] + "  (Tier " + (bi + 1) + ")");
                         bd.Qty = bands[bi][0];
@@ -584,6 +760,14 @@ namespace ServiceContractPhotocopier.Classes
                 // amount is stated -- the machine's charge, as the reading log keeps it.
                 else if (bands == null && ln.TierBandsAreGroup && !row.IsMerged && !minBilled && ln.BillCopies > 0m)
                     dtl.SubTotal = row.PrintAmount;
+
+                // The tax code, last, once every field of the row is set -- see ScpLineTax for why
+                // AutoCount alone leaves these blank on this customer's book.
+                foreach (AutoCount.Invoicing.Sales.Invoice.InvoiceDetail cr in chargeRows)
+                {
+                    string tax = lineTax.Fill(cr.TaxCode, ln.ACItemCode);
+                    if (tax != null) cr.TaxCode = tax;
+                }
 
                 // Strategy outcome ("RENTAL FREE month 1/1 (strategy)", "WAIVED: charges >= target",
                 // "PARTIAL WAIVE 90%: ...") — its own text row directly under the charge row, so the
@@ -774,7 +958,7 @@ namespace ServiceContractPhotocopier.Classes
         // "PUSPEN ... S/N:4NL20240- BK COPY+PRINT A4&A3" exist in the master only because the customer
         // created per-machine meter types carrying that full text as the meter description; the item's
         // own description is never prefixed by the billing code.
-        private static string ComposeLineDescription(MeterBillLine ln)
+        internal static string ComposeLineDescription(MeterBillLine ln)
         {
             if (!string.IsNullOrEmpty(ln.MeterTypeName)) return ln.MeterTypeName.Trim();
             if (!string.IsNullOrEmpty(ln.MeterTypeCode)) return ln.MeterTypeCode.Trim();
@@ -853,6 +1037,10 @@ namespace ServiceContractPhotocopier.Classes
                 rows.Add("Billing Period (" + ln.PeriodStart.Value.ToString("dd/MM/yyyy") +
                          " - " + ln.PeriodEnd.Value.ToString("dd/MM/yyyy") + ")");
 
+            // v22: a customer who only wants the charge. The period still prints -- it says which
+            // month is billed, not how the usage was worked out.
+            if (!ln.ShowReadings) return rows;
+
             // A merged row shows the group's summed readings -- no machine has these numbers, and that
             // is exactly what the customer's invoices print (Rompin's AMR2607.0087 shows 349,707, its
             // four machines added up). Where the members were read on different days the row prints
@@ -882,6 +1070,31 @@ namespace ServiceContractPhotocopier.Classes
             if (row.IsMerged && ln.ShowSerial)
                 rows.Add("S/N : " + SerialList(row));
 
+            // 1.5.0.17: a meter type that divides its usage says how, in Master Accounting's own
+            // wording -- "678 (5423/8)" -- so Current - Previous still adds up on the invoice. The
+            // "Meter Charges Usage" row below keeps meaning what it always meant: the copies billed
+            // after FOC and rebate (578 here, after 100 free).
+            decimal divN = row.IsMerged ? row.UsageDivisor : ln.UsageDivisor;
+            if (IsDivisor(divN))
+            {
+                decimal usageShow = row.IsMerged ? row.Usage : ln.Usage;
+                decimal rawShow = row.IsMerged ? row.RawUsage : ln.RawUsage;
+                // A merged row divides machine by machine, so its total can sit a copy or two away
+                // from (summed raw / N). Then it says so instead of printing a sum that does not work.
+                bool exact = DivideUsage(rawShow, divN, ln.UsageDivisorRounding) == usageShow;
+                rows.Add("Meter Usage : " + Num(usageShow) + " " +
+                         (exact ? DivisionText(rawShow, divN)
+                                : "(" + Num(rawShow) + "/" + divN.ToString("0.####", System.Globalization.CultureInfo.InvariantCulture) + " per machine)"));
+            }
+
+            // 1.5.0.17: copies waived this period, Master Accounting's wording ("Waive Meter Usage : 20"),
+            // between the readings and the charged usage, so the line reads top to bottom: read, waived,
+            // free, charged -- 11,000 - 10,000 - 20 = 980. The reason is kept on the waive entry and in
+            // the history; the customer asked not to print it for now.
+            decimal waived = row.IsMerged ? row.WaivedQty : ln.WaivedQty;
+            if (waived > 0m)
+                rows.Add("Waive Meter Usage : " + Num(waived));
+
             // A ladder meter's allowance is its Free Qty, like any meter's (ATP-3). Only a meter with no
             // Free Qty -- an old ladder still carrying its 0.00 band -- prints what it actually took.
             // The ALLOWANCE, not what this month happened to use. A machine allowed 5,000 free
@@ -893,7 +1106,7 @@ namespace ServiceContractPhotocopier.Classes
             // there the applied figure IS the allowance and is still what prints.
             decimal focShow = row.IsMerged
                 ? row.FocAllowed
-                : (ln.Foc > 0m ? ln.Foc : ln.Usage - ln.BillCopies - ln.RebateQty);
+                : (ln.Foc > 0m ? ln.Foc : ln.Usage - ln.WaivedQty - ln.BillCopies - ln.RebateQty);
             if (focShow < 0m) focShow = 0m;
             if (focShow > 0m)
                 rows.Add("Meter FOC Qty : " + Num(focShow));
@@ -933,10 +1146,52 @@ namespace ServiceContractPhotocopier.Classes
         /// spots until a customer does.</summary>
         private static readonly string BREAK = "\r\n";
 
+        private static bool SameCounter(ScpFoldedLine row)
+        {
+            string first = ScpInvoiceLayout.RentalCounterText(row.Leader);
+            foreach (MeterBillLine m in row.Members)
+                if (ScpInvoiceLayout.RentalCounterText(m) != first) return false;
+            return true;
+        }
+
+        private static bool AllFree(ScpFoldedLine row)
+        {
+            foreach (MeterBillLine m in row.Members)
+                if (!m.FreeThisMonth) return false;
+            return true;
+        }
+
+        /// <summary>Gives an item a unit (rate 1) when it does not have it yet, through AutoCount's own
+        /// item maintenance. True when the item has the unit afterwards.</summary>
+        public static bool EnsureItemUom(DBSetting db, string itemCode, string uom)
+        {
+            try
+            {
+                object has = db.ExecuteScalar(
+                    "SELECT COUNT(*) FROM dbo.ItemUOM WHERE ItemCode = N'" + itemCode.Replace("'", "''") +
+                    "' AND UOM = N'" + uom.Replace("'", "''") + "'");
+                if (has != null && has != DBNull.Value && Convert.ToInt32(has) > 0) return true;
+                AutoCount.Stock.Item.ItemDataAccess da =
+                    AutoCount.Stock.Item.ItemDataAccess.Create(UserSession.CurrentUserSession, db);
+                AutoCount.Stock.Item.ItemEntity it = da.LoadItem(itemCode, AutoCount.Stock.Item.ItemEntryAction.Edit);
+                if (it == null) return false;
+                if (it.GetUomByName(uom) == null) it.NewUom(uom, 1m);
+                string who = "ADMIN";
+                try { who = UserSession.CurrentUserSession.LoginUserID ?? "ADMIN"; } catch { }
+                da.SaveData(it, who);
+                return true;
+            }
+            catch { return false; }
+        }
+
         public static string ComposeFoldedDescription(ScpFoldedLine row, string baseText)
         {
             if (row == null || row.Leader == null) return baseText;
             MeterBillLine ln = row.Leader;
+            // A rental on a consolidated invoice says WHICH machine it is for, the way Master Accounting's
+            // own consolidated invoice does: MR2610.0003 "MONTHLY RENTAL (20/24) SK TENGGAROH 3".
+            if (ln.ConsolKey > 0 && ln.ConsolLineMode != '\0' && ln.IsRental && !ln.IsWaiveMeter && !ln.IsCommittedMin)
+                return ComposeConsolRental(row, baseText);
             if (!ln.NewMoneyRules)
             {
                 // A rental billed in advance names the months it pays for on every invoice (ATP-10) --
@@ -948,8 +1203,9 @@ namespace ServiceContractPhotocopier.Classes
             }
 
             string head = (baseText ?? "").Trim();
-            // The instalment counter belongs to the rental sentence, not to the machine list.
-            if (ln.IsRental)
+            // The instalment counter belongs to the rental sentence, not to the machine list. A
+            // lump-sum row says it only when every machine on it is on the same month.
+            if (ln.IsRental && (!row.IsLumpSum || SameCounter(row)))
             {
                 string counter = ScpInvoiceLayout.RentalCounterText(ln);
                 // A prepaid line whose description already names its months does not say them twice.
@@ -962,7 +1218,7 @@ namespace ServiceContractPhotocopier.Classes
             // prints 0.00 -- writing the word "FOC" there is the report layout's decision, and
             // the book has no layout of its own -- but the description is ours, and a customer
             // reading "MONTHLY RENTAL (3/36) - FOC" over a zero needs nothing explained.
-            if (ln.FreeThisMonth) head += " - FOC";
+            if (row.IsLumpSum ? AllFree(row) : ln.FreeThisMonth) head += " - FOC";
 
             // The duty labels the machines carry. The old system had them baked into the item code --
             // MEDIUM DUTY "30-50 ppm" - IRADX4935I was an item, and a customer with three duty classes
@@ -1102,6 +1358,50 @@ namespace ServiceContractPhotocopier.Classes
             return tail.Length == 0 ? head : head + BREAK + tail;
         }
 
+        /// <summary>
+        /// A rental line on a consolidated invoice (ScpRentalConsol): the rental, its instalment, then
+        /// who it is for -- the machine's line text (its school / branch) on a line per machine, the
+        /// consolidation's name on the one total line. A contract on the new layout then names the
+        /// machine(s) underneath as it always does (model, serial, by its own ticks); one on the old
+        /// layout prints the single line, as Master Accounting does.
+        /// </summary>
+        private static string ComposeConsolRental(ScpFoldedLine row, string baseText)
+        {
+            MeterBillLine ln = row.Leader;
+            bool total = row.IsMerged;
+            string head = (baseText ?? "").Trim();
+            string counter = ScpInvoiceLayout.RentalCounterText(ln);
+            if (counter.Length > 0 && (!total || SameCounter(row))
+                && head.IndexOf(counter.Trim(), StringComparison.OrdinalIgnoreCase) < 0)
+                head += counter;
+            if (total ? AllFree(row) : ln.FreeThisMonth) head += " - FOC";
+            string who = total ? (ln.ConsolName ?? "").Trim() : (ln.ConsolLineText ?? "").Trim();
+            if (who.Length > 0) head += " " + who;
+            if (!ln.NewMoneyRules) return head;
+
+            System.Text.StringBuilder tail = new System.Text.StringBuilder();
+            if (ln.ShowModel)
+            {
+                List<string> models = new List<string>();
+                foreach (MeterBillLine m in row.Members)
+                {
+                    string mc = (m.ModelCode ?? "").Trim();
+                    if (mc.Length > 0 && !models.Contains(mc)) models.Add(mc);
+                }
+                if (models.Count > 0) tail.Append("Model: ").Append(string.Join(", ", models.ToArray()));
+            }
+            if (ln.ShowSerial)
+            {
+                string sn = total ? SerialList(row) : (ln.SerialNumber ?? "").Trim();
+                if (sn.Length > 0)
+                {
+                    if (tail.Length > 0) tail.Append(total ? BREAK : "    ");
+                    tail.Append("S/N: ").Append(sn);
+                }
+            }
+            return tail.Length == 0 ? head : head + BREAK + tail;
+        }
+
         /// <summary>The duty labels on a printed row, each one once, in the order the machines appear:
         /// <c>MEDIUM DUTY "30-50 ppm", HEAVY DUTY "65 ppm"</c>.
         ///
@@ -1149,7 +1449,7 @@ namespace ServiceContractPhotocopier.Classes
                           "12. Rebate Qty; 13. Current Reading Date; 14. Last Reading Short Date; 15. Current Reading Short Date; " +
                           "16. Actual Last Audit; 17. Actual Current Audit");
             // FOC as APPLIED (ladder free band / reset-scaled column), consistent with the FOC text row.
-            decimal focShown = ln.IsFlat ? ln.Foc : (ln.Usage - ln.BillCopies);
+            decimal focShown = ln.IsFlat ? ln.Foc : (ln.Usage - ln.WaivedQty - ln.BillCopies);
             if (focShown < 0m) focShown = 0m;
             sb.AppendLine(ln.MeterTypeCode);
             sb.AppendLine(ComposeLineDescription(ln));
@@ -1182,6 +1482,80 @@ namespace ServiceContractPhotocopier.Classes
         private static string LongDate(DateTime d, System.Globalization.CultureInfo en)
         {
             return d.ToString("d MMM yyyy h:mm:ss", en) + " " + d.ToString("tt", en).ToLowerInvariant();
+        }
+    }
+
+    /// <summary>
+    /// The tax code a charge line carries, chosen the way AutoCount chooses it
+    /// (<c>InvoicingDocument.UpdateChangeItemDetailTaxCode</c>): the debtor's Tax Exemption row for
+    /// the item, else the debtor's own tax code, else the item's.
+    ///
+    /// <para><b>Why the plug-in does this itself.</b> AED_ATPNEW keeps
+    /// <c>Settings.MalaysiaSST</c> at <c>UseDefaultSSTTaxCode = true</c> with an EMPTY
+    /// <c>DefaultSSTTaxCode</c>. From the SST start date AutoCount then swaps every sales line's code
+    /// for that default (<c>GSTHelper.GetChangeDefaultTaxCode</c>), so a rental item set to SV-6
+    /// and a Tax Exemption row set to SV-EB2B6 both arrive blank. Tested 25/11 on a copy of the book:
+    /// every rental line billed with no service tax. The customer's own invoices carry SV-6,
+    /// SV-EB2B6 and SV-E6 on those lines.</para>
+    ///
+    /// <para><b>Only a blank line is filled.</b> A book whose own setting gives a line a code keeps
+    /// that code, and a line with nothing configured (a meter charge) stays blank, which is how
+    /// the customer's book has always had them. Turning the SST option off instead would make
+    /// AutoCount fall back to the GST-era default SR on those meter lines, and AutoCount refuses to
+    /// save an invoice that mixes SR (accrual basis) with SV-6 (payment basis).</para>
+    /// </summary>
+    public sealed class ScpLineTax
+    {
+        private readonly DBSetting _db;
+        private readonly string _debtorTax;
+        private readonly Dictionary<string, string> _exempt =
+            new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, string> _itemTax =
+            new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+        private ScpLineTax(DBSetting db, string debtorCode)
+        {
+            _db = db;
+            string debtor = (debtorCode ?? "").Trim();
+            object t = db.ExecuteScalar("SELECT TaxCode FROM dbo.Debtor WHERE AccNo = ?", debtor);
+            _debtorTax = t == null || t == DBNull.Value ? "" : Convert.ToString(t).Trim();
+            System.Data.DataTable ex = db.GetDataTable(
+                "SELECT ItemCode, TaxCode FROM dbo.TaxExemption WHERE AccNo = @AccNo", false,
+                new System.Data.SqlClient.SqlParameter("@AccNo", debtor));
+            foreach (System.Data.DataRow r in ex.Rows)
+                _exempt[Convert.ToString(r["ItemCode"]).Trim()] = Convert.ToString(r["TaxCode"]).Trim();
+        }
+
+        /// <summary>One per document: the debtor's exemption rows and tax code are read once.</summary>
+        public static ScpLineTax ForDebtor(DBSetting db, string debtorCode)
+        {
+            return new ScpLineTax(db, debtorCode);
+        }
+
+        /// <summary>The code for this item on this debtor's document; "" when nothing is set.</summary>
+        public string CodeFor(string itemCode)
+        {
+            string item = (itemCode ?? "").Trim();
+            if (item.Length == 0) return "";
+            string code;
+            if (_exempt.TryGetValue(item, out code)) return code;
+            if (_debtorTax.Length > 0) return _debtorTax;
+            if (!_itemTax.TryGetValue(item, out code))
+            {
+                object t = _db.ExecuteScalar("SELECT TaxCode FROM dbo.Item WHERE ItemCode = ?", item);
+                code = t == null || t == DBNull.Value ? "" : Convert.ToString(t).Trim();
+                _itemTax[item] = code;
+            }
+            return code;
+        }
+
+        /// <summary>The code to put on a line that AutoCount left with <paramref name="current"/>;
+        /// null when the line should stay as it is.</summary>
+        public string Fill(string current, string itemCode)
+        {
+            if (!string.IsNullOrEmpty(current)) return null;
+            string code = CodeFor(itemCode);
+            return code.Length > 0 ? code : null;
         }
     }
 }

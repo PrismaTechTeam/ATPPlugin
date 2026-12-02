@@ -66,12 +66,16 @@
             this.BtnByModel = new DevExpress.XtraEditors.SimpleButton();
             this.BtnSample = new DevExpress.XtraEditors.SimpleButton();
             this.BtnToggleOptions = new DevExpress.XtraEditors.SimpleButton();
+            this.LblMode = new DevExpress.XtraEditors.LabelControl();
+            this.CboMode = new DevExpress.XtraEditors.ImageComboBoxEdit();
+            this.ChkLumpSum = new DevExpress.XtraEditors.CheckEdit();
             this.GrpSplit = new DevExpress.XtraEditors.GroupControl();
             this.RgSplit = new DevExpress.XtraEditors.RadioGroup();
             this.GrpNames = new DevExpress.XtraEditors.GroupControl();
             this.ChkShowModel = new DevExpress.XtraEditors.CheckEdit();
             this.ChkShowSerial = new DevExpress.XtraEditors.CheckEdit();
             this.ChkShowUnits = new DevExpress.XtraEditors.CheckEdit();
+            this.ChkShowReadings = new DevExpress.XtraEditors.CheckEdit();
             this.ColCharge = new DevExpress.XtraGrid.Columns.GridColumn();
             this.ColInvoice = new DevExpress.XtraGrid.Columns.GridColumn();
             this.ColTerms = new DevExpress.XtraGrid.Columns.GridColumn();
@@ -108,6 +112,8 @@
             this.GrpTicked.SuspendLayout();
             ((System.ComponentModel.ISupportInitialize)(this.GrpAll)).BeginInit();
             this.GrpAll.SuspendLayout();
+            ((System.ComponentModel.ISupportInitialize)(this.CboMode.Properties)).BeginInit();
+            ((System.ComponentModel.ISupportInitialize)(this.ChkLumpSum.Properties)).BeginInit();
             ((System.ComponentModel.ISupportInitialize)(this.GrpSplit)).BeginInit();
             this.GrpSplit.SuspendLayout();
             ((System.ComponentModel.ISupportInitialize)(this.RgSplit.Properties)).BeginInit();
@@ -116,6 +122,7 @@
             ((System.ComponentModel.ISupportInitialize)(this.ChkShowModel.Properties)).BeginInit();
             ((System.ComponentModel.ISupportInitialize)(this.ChkShowSerial.Properties)).BeginInit();
             ((System.ComponentModel.ISupportInitialize)(this.ChkShowUnits.Properties)).BeginInit();
+            ((System.ComponentModel.ISupportInitialize)(this.ChkShowReadings.Properties)).BeginInit();
             ((System.ComponentModel.ISupportInitialize)(this.GridViewLineMachines)).BeginInit();
             ((System.ComponentModel.ISupportInitialize)(this.GridLines)).BeginInit();
             ((System.ComponentModel.ISupportInitialize)(this.GridViewLines)).BeginInit();
@@ -507,19 +514,56 @@
             this.BtnSample.Text = "View Sample Invoice";
             this.BtnSample.ToolTip = "What this contract will print, with the grouping and prices as they stand here";
             //
-            // BtnToggleOptions  (hides the merge buttons and the invoice options; the invoice list takes the room)
+            // BtnToggleOptions  (Advanced: shows the merge buttons and the invoice options; hidden, the invoice list takes the room)
             //
             this.BtnToggleOptions.Anchor = ((System.Windows.Forms.AnchorStyles)((System.Windows.Forms.AnchorStyles.Top | System.Windows.Forms.AnchorStyles.Left)));
             this.BtnToggleOptions.Location = new System.Drawing.Point(210, 10);
             this.BtnToggleOptions.Name = "BtnToggleOptions";
             this.BtnToggleOptions.Size = new System.Drawing.Size(150, 26);
             this.BtnToggleOptions.TabIndex = 11;
-            this.BtnToggleOptions.Text = "Hide options";
+            this.BtnToggleOptions.Text = "Hide advanced";
+            //
+            // LblMode
+            //
+            this.LblMode.Location = new System.Drawing.Point(372, 16);
+            this.LblMode.Name = "LblMode";
+            this.LblMode.Size = new System.Drawing.Size(64, 13);
+            this.LblMode.TabIndex = 12;
+            this.LblMode.Text = "Billing mode";
+            //
+            // CboMode  (the 15 billing modes; Advanced shows the merge buttons and invoice options it sets)
+            //
+            this.CboMode.Location = new System.Drawing.Point(446, 12);
+            this.CboMode.Name = "CboMode";
+            this.CboMode.Properties.Buttons.AddRange(new DevExpress.XtraEditors.Controls.EditorButton[] {
+            new DevExpress.XtraEditors.Controls.EditorButton(DevExpress.XtraEditors.Controls.ButtonPredefines.Combo)});
+            this.CboMode.Properties.DropDownRows = 16;
+            this.CboMode.Properties.Items.AddRange(new DevExpress.XtraEditors.Controls.ImageComboBoxItem[] {
+            new DevExpress.XtraEditors.Controls.ImageComboBoxItem("Other — set in Advanced", 0, -1),
+            new DevExpress.XtraEditors.Controls.ImageComboBoxItem("1 · One invoice — rental: all on one line · BK & CL: all on one line", 1, -1),
+            new DevExpress.XtraEditors.Controls.ImageComboBoxItem("2 · One invoice — rental: one line per model · BK & CL: all on one line", 2, -1),
+            new DevExpress.XtraEditors.Controls.ImageComboBoxItem("3 · One invoice — rental: all on one line · BK & CL: one line per machine", 3, -1),
+            new DevExpress.XtraEditors.Controls.ImageComboBoxItem("4 · One invoice — rental: one line per model · BK & CL: one line per model", 4, -1),
+            new DevExpress.XtraEditors.Controls.ImageComboBoxItem("5 · Rental invoice + meter invoice — rental: all on one line · BK & CL: all on one line", 5, -1),
+            new DevExpress.XtraEditors.Controls.ImageComboBoxItem("6 · Rental invoice + meter invoice — rental: one line per model · BK & CL: all on one line", 6, -1),
+            new DevExpress.XtraEditors.Controls.ImageComboBoxItem("7 · Rental invoice + meter invoice — rental: all on one line · BK & CL: one line per machine", 7, -1),
+            new DevExpress.XtraEditors.Controls.ImageComboBoxItem("8 · Rental invoice + meter invoice — rental: one line per model · BK & CL: one line per machine", 8, -1),
+            new DevExpress.XtraEditors.Controls.ImageComboBoxItem("9 · Rental invoice + meter invoice — rental: one line per machine · BK & CL: one line per machine", 9, -1),
+            new DevExpress.XtraEditors.Controls.ImageComboBoxItem("10 · Rental invoice + meter invoice — rental: one line per machine · BK & CL: all on one line", 10, -1),
+            new DevExpress.XtraEditors.Controls.ImageComboBoxItem("11 · One invoice per machine", 11, -1),
+            new DevExpress.XtraEditors.Controls.ImageComboBoxItem("12 · One invoice — rental: one lump-sum line (1 MTH) · BK & CL: all on one line", 12, -1),
+            new DevExpress.XtraEditors.Controls.ImageComboBoxItem("13 · Rental invoice + meter invoice — rental: one lump-sum line (1 MTH) · BK & CL: all on one line", 13, -1),
+            new DevExpress.XtraEditors.Controls.ImageComboBoxItem("14 · One invoice — rental: one line per machine · BK & CL: one line per machine", 14, -1),
+            new DevExpress.XtraEditors.Controls.ImageComboBoxItem("15 · Rental invoice + meter invoice — rental: one lump-sum line (1 MTH) · BK & CL: one line per machine", 15, -1)});
+            this.CboMode.Size = new System.Drawing.Size(600, 20);
+            this.CboMode.TabIndex = 13;
+            this.CboMode.ToolTip = "How this contract's invoices are laid out. Machines put on one line still print one line per price, unless one price is set for the line below.";
             // 
             // GrpSplit
             // 
             this.GrpSplit.Anchor = ((System.Windows.Forms.AnchorStyles)(((System.Windows.Forms.AnchorStyles.Top | System.Windows.Forms.AnchorStyles.Left)
             | System.Windows.Forms.AnchorStyles.Right)));
+            this.GrpSplit.Controls.Add(this.ChkLumpSum);
             this.GrpSplit.Controls.Add(this.RgSplit);
             this.GrpSplit.Location = new System.Drawing.Point(634, 303);
             this.GrpSplit.Name = "GrpSplit";
@@ -529,7 +573,7 @@
             // 
             // RgSplit
             // 
-            this.RgSplit.Dock = System.Windows.Forms.DockStyle.Fill;
+            this.RgSplit.Dock = System.Windows.Forms.DockStyle.Top;
             this.RgSplit.Location = new System.Drawing.Point(2, 23);
             this.RgSplit.Name = "RgSplit";
             this.RgSplit.Properties.Appearance.BackColor = System.Drawing.Color.Transparent;
@@ -541,8 +585,17 @@
             new DevExpress.XtraEditors.Controls.RadioGroupItem("RS", "a rental invoice and a meter invoice"),
             new DevExpress.XtraEditors.Controls.RadioGroupItem("PM", "one invoice per machine"),
             new DevExpress.XtraEditors.Controls.RadioGroupItem("PMS", "per machine, rental apart")});
-            this.RgSplit.Size = new System.Drawing.Size(524, 105);
+            this.RgSplit.Size = new System.Drawing.Size(524, 76);
             this.RgSplit.TabIndex = 0;
+            //
+            // ChkLumpSum  (every rental as one line: Qty 1, UOM MTH, at the machines' total)
+            //
+            this.ChkLumpSum.Location = new System.Drawing.Point(12, 102);
+            this.ChkLumpSum.Name = "ChkLumpSum";
+            this.ChkLumpSum.Properties.Caption = "Rental as one lump-sum line (Qty 1 MTH, at the machines' total)";
+            this.ChkLumpSum.Size = new System.Drawing.Size(500, 20);
+            this.ChkLumpSum.TabIndex = 1;
+            this.ChkLumpSum.ToolTip = "All the rentals on an invoice print as ONE line: 1 MTH at their total. 3 machines at 300, 300 and 450 print 1 MTH @ 1,050.00.";
             //
             // GrpNames
             //
@@ -551,6 +604,7 @@
             this.GrpNames.Controls.Add(this.ChkShowModel);
             this.GrpNames.Controls.Add(this.ChkShowSerial);
             this.GrpNames.Controls.Add(this.ChkShowUnits);
+            this.GrpNames.Controls.Add(this.ChkShowReadings);
             this.GrpNames.Location = new System.Drawing.Point(634, 437);
             this.GrpNames.Name = "GrpNames";
             this.GrpNames.Size = new System.Drawing.Size(528, 46);
@@ -562,29 +616,38 @@
             this.ChkShowModel.Location = new System.Drawing.Point(12, 21);
             this.ChkShowModel.Name = "ChkShowModel";
             this.ChkShowModel.Properties.Caption = "the model";
-            this.ChkShowModel.Size = new System.Drawing.Size(150, 20);
+            this.ChkShowModel.Size = new System.Drawing.Size(95, 20);
             this.ChkShowModel.TabIndex = 0;
             this.ChkShowModel.ToolTip = "Model: imageFORCE C5160 — the kind of machine the charge is for.";
             //
             // ChkShowSerial
             //
-            this.ChkShowSerial.Location = new System.Drawing.Point(168, 21);
+            this.ChkShowSerial.Location = new System.Drawing.Point(110, 21);
             this.ChkShowSerial.Name = "ChkShowSerial";
             this.ChkShowSerial.Properties.Caption = "the serial numbers";
-            this.ChkShowSerial.Size = new System.Drawing.Size(200, 20);
+            this.ChkShowSerial.Size = new System.Drawing.Size(140, 20);
             this.ChkShowSerial.TabIndex = 1;
             this.ChkShowSerial.ToolTip = "S/N: MBJB006, MBJB007, ... — every machine the line covers, named.\r\nA line of thi" +
     "rty-six machines prints thirty-six of them.";
             //
             // ChkShowUnits
             //
-            this.ChkShowUnits.Location = new System.Drawing.Point(376, 21);
+            this.ChkShowUnits.Location = new System.Drawing.Point(255, 21);
             this.ChkShowUnits.Name = "ChkShowUnits";
             this.ChkShowUnits.Properties.Caption = "the unit count";
-            this.ChkShowUnits.Size = new System.Drawing.Size(140, 20);
+            this.ChkShowUnits.Size = new System.Drawing.Size(115, 20);
             this.ChkShowUnits.TabIndex = 2;
             this.ChkShowUnits.ToolTip = "(2 UNIT) — how many machines the line covers.\r\nNever printed on a re" +
     "ntal line: the Qty column there IS the machine count.";
+            //
+            // ChkShowReadings
+            //
+            this.ChkShowReadings.Location = new System.Drawing.Point(375, 21);
+            this.ChkShowReadings.Name = "ChkShowReadings";
+            this.ChkShowReadings.Properties.Caption = "the meter readings";
+            this.ChkShowReadings.Size = new System.Drawing.Size(145, 20);
+            this.ChkShowReadings.TabIndex = 3;
+            this.ChkShowReadings.ToolTip = "Current and Previous Meter Reading, S/N, FOC Qty and Usage under each copy charge.\r\nOff: the line keeps its Qty and price, and prints only the charge.";
             // 
             // ColCharge
             // 
@@ -923,6 +986,8 @@
             this.Controls.Add(this.GrpAll);
             this.Controls.Add(this.BtnSample);
             this.Controls.Add(this.BtnToggleOptions);
+            this.Controls.Add(this.LblMode);
+            this.Controls.Add(this.CboMode);
             this.Controls.Add(this.GridLines);
             this.Controls.Add(this.LblSummary);
             this.MinimizeBox = false;
@@ -942,7 +1007,10 @@
             ((System.ComponentModel.ISupportInitialize)(this.GrpTicked)).EndInit();
             this.GrpTicked.ResumeLayout(false);
             ((System.ComponentModel.ISupportInitialize)(this.GrpSplit)).EndInit();
+            ((System.ComponentModel.ISupportInitialize)(this.ChkLumpSum.Properties)).EndInit();
+            ((System.ComponentModel.ISupportInitialize)(this.CboMode.Properties)).EndInit();
             this.GrpSplit.ResumeLayout(false);
+            ((System.ComponentModel.ISupportInitialize)(this.ChkShowReadings.Properties)).EndInit();
             ((System.ComponentModel.ISupportInitialize)(this.ChkShowUnits.Properties)).EndInit();
             ((System.ComponentModel.ISupportInitialize)(this.ChkShowSerial.Properties)).EndInit();
             ((System.ComponentModel.ISupportInitialize)(this.ChkShowModel.Properties)).EndInit();
@@ -999,12 +1067,16 @@
         private DevExpress.XtraEditors.SimpleButton BtnUngroupAll;
         private DevExpress.XtraEditors.SimpleButton BtnSample;
         private DevExpress.XtraEditors.SimpleButton BtnToggleOptions;
+        private DevExpress.XtraEditors.LabelControl LblMode;
+        private DevExpress.XtraEditors.ImageComboBoxEdit CboMode;
+        private DevExpress.XtraEditors.CheckEdit ChkLumpSum;
         private DevExpress.XtraEditors.GroupControl GrpSplit;
         private DevExpress.XtraEditors.RadioGroup RgSplit;
         private DevExpress.XtraEditors.GroupControl GrpNames;
         private DevExpress.XtraEditors.CheckEdit ChkShowModel;
         private DevExpress.XtraEditors.CheckEdit ChkShowSerial;
         private DevExpress.XtraEditors.CheckEdit ChkShowUnits;
+        private DevExpress.XtraEditors.CheckEdit ChkShowReadings;
         private DevExpress.XtraGrid.GridControl GridLines;
         private DevExpress.XtraGrid.Views.Grid.GridView GridViewLines;
         private DevExpress.XtraGrid.Columns.GridColumn ColLineName;

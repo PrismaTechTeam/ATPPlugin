@@ -192,7 +192,7 @@ namespace ServiceContractPhotocopier.MeterReading.OperationForms
                 try { dpi = this.DeviceDpi; } catch { }
                 AutoCount.Images.IAutoCountImage img =
                     AutoCount.Images.ImageHelper.GetAutoCountImage(new System.Drawing.SizeF(dpi, dpi));
-                SetBtnAcIcon(this.BtnSelectAll, img.GetLargeImage_Approve());
+                SetBtnAcIcon(this.BtnSelectAll, ServiceContractPhotocopier.Classes.ScpImage.Get(img, "GetLargeImage_Approve"));
             }
             catch { }   // icons are cosmetic — never block the form over an image lookup
             SetBtnSvgIcon(this.BtnMailSetting, "svgimages/icon builder/actions_settings.svg", 24);

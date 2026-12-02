@@ -51,12 +51,40 @@ namespace ServiceContractPhotocopier.Classes
             decimal? unitPrice, decimal? minCharges, decimal? focQty, decimal? rebatePct, decimal? charge,
             string strategyCode, string strategyNote)
         {
+            Append(conn, tx, itemMeterKey, periodYear, periodMonth, reading, readingDate, source, docNo,
+                lastReading, usage, unitPrice, minCharges, focQty, rebatePct, charge, strategyCode, strategyNote,
+                null, null, null, null, null);
+        }
+
+        /// <summary>v5 form (1.5.0.17): everything above PLUS what the period waived and why, the
+        /// copies actually billed, the operator's remark (the reason a PUMS reading was replaced) and
+        /// who set the waive / remark. [Usage] stays the TRUE usage, so the history keeps actual,
+        /// waived and billed side by side.</summary>
+        public static void Append(SqlConnection conn, SqlTransaction tx, long itemMeterKey,
+            int periodYear, int periodMonth, decimal reading, DateTime? readingDate, string source, string docNo,
+            decimal? lastReading, decimal? usage,
+            decimal? unitPrice, decimal? minCharges, decimal? focQty, decimal? rebatePct, decimal? charge,
+            string strategyCode, string strategyNote,
+            decimal? waiveQty, string waiveReason, string entryRemark, decimal? billedQty, string editedBy)
+        {
+            bool v5 = waiveQty.HasValue || billedQty.HasValue || !string.IsNullOrEmpty(waiveReason)
+                      || !string.IsNullOrEmpty(entryRemark) || !string.IsNullOrEmpty(editedBy);
             using (SqlCommand cmd = new SqlCommand(
                 "INSERT INTO dbo.zSCP2_MeterReadingLog " +
                 "(ItemMeterKey, PeriodYear, PeriodMonth, Reading, ReadingDate, Source, DocNo, CreatedBy, LastReading, [Usage], " +
-                " UnitPrice, MinCharges, FOCQty, RebatePct, Charge, StrategyCode, StrategyNote) " +
-                "VALUES (@imk, @yr, @mo, @rd, @dt, @src, @dn, @by, @last, @use, @up, @min, @foc, @reb, @chg, @sc, @sn)", conn, tx))
+                " UnitPrice, MinCharges, FOCQty, RebatePct, Charge, StrategyCode, StrategyNote" +
+                (v5 ? ", WaiveQty, WaiveReason, EntryRemark, BilledQty, EditedBy" : "") + ") " +
+                "VALUES (@imk, @yr, @mo, @rd, @dt, @src, @dn, @by, @last, @use, @up, @min, @foc, @reb, @chg, @sc, @sn" +
+                (v5 ? ", @wq, @wr, @er, @bq, @eb" : "") + ")", conn, tx))
             {
+                if (v5)
+                {
+                    cmd.Parameters.AddWithValue("@wq", waiveQty.HasValue ? (object)waiveQty.Value : DBNull.Value);
+                    cmd.Parameters.AddWithValue("@wr", string.IsNullOrEmpty(waiveReason) ? (object)DBNull.Value : waiveReason);
+                    cmd.Parameters.AddWithValue("@er", string.IsNullOrEmpty(entryRemark) ? (object)DBNull.Value : entryRemark);
+                    cmd.Parameters.AddWithValue("@bq", billedQty.HasValue ? (object)billedQty.Value : DBNull.Value);
+                    cmd.Parameters.AddWithValue("@eb", string.IsNullOrEmpty(editedBy) ? (object)DBNull.Value : editedBy);
+                }
                 cmd.Parameters.AddWithValue("@imk", itemMeterKey);
                 cmd.Parameters.AddWithValue("@yr", periodYear);
                 cmd.Parameters.AddWithValue("@mo", periodMonth);

@@ -41,21 +41,21 @@ namespace ServiceContractPhotocopier.GeneralSetup.MasterForms
                 try { dpi = this.DeviceDpi; } catch { }
                 AutoCount.Images.IAutoCountImage img =
                     AutoCount.Images.ImageHelper.GetAutoCountImage(new System.Drawing.SizeF(dpi, dpi));
-                BtnNew.ImageOptions.Image = img.GetLargeImage_New();
-                BtnEdit.ImageOptions.Image = img.GetLargeImage_Edit();
-                BtnCopyNew.ImageOptions.Image = img.GetLargeImage_CopyTo2();
-                BtnSave.ImageOptions.Image = img.GetLargeImage_Save();
-                BtnCancel.ImageOptions.Image = img.GetLargeImage_Cancel();
-                BtnDelete.ImageOptions.Image = img.GetLargeImage_Delete2();
-                BtnRefresh.ImageOptions.Image = img.GetLargeImage_Refresh();
+                BtnNew.ImageOptions.Image = ServiceContractPhotocopier.Classes.ScpImage.Get(img, "GetLargeImage_New");
+                BtnEdit.ImageOptions.Image = ServiceContractPhotocopier.Classes.ScpImage.Get(img, "GetLargeImage_Edit");
+                BtnCopyNew.ImageOptions.Image = ServiceContractPhotocopier.Classes.ScpImage.Get(img, "GetLargeImage_CopyTo2");
+                BtnSave.ImageOptions.Image = ServiceContractPhotocopier.Classes.ScpImage.Get(img, "GetLargeImage_Save");
+                BtnCancel.ImageOptions.Image = ServiceContractPhotocopier.Classes.ScpImage.Get(img, "GetLargeImage_Cancel");
+                BtnDelete.ImageOptions.Image = ServiceContractPhotocopier.Classes.ScpImage.Get(img, "GetLargeImage_Delete2");
+                BtnRefresh.ImageOptions.Image = ServiceContractPhotocopier.Classes.ScpImage.Get(img, "GetLargeImage_Refresh");
                 // Exit uses a DOOR icon (XAF exit-action) so it is not confused with the red-X
                 // Cancel / Delete buttons.
                 try
                 {
                     System.Drawing.Image door = DevExpress.Images.ImageResourceCache.Default.GetImage("images/xaf/action_exit_32x32.png");
-                    BtnExit.ImageOptions.Image = door ?? img.GetLargeImage_Close();
+                    BtnExit.ImageOptions.Image = door ?? ServiceContractPhotocopier.Classes.ScpImage.Get(img, "GetLargeImage_Close");
                 }
-                catch { BtnExit.ImageOptions.Image = img.GetLargeImage_Close(); }
+                catch { BtnExit.ImageOptions.Image = ServiceContractPhotocopier.Classes.ScpImage.Get(img, "GetLargeImage_Close"); }
             }
             catch { }   // icons are cosmetic — never block the form
         }
@@ -74,9 +74,36 @@ namespace ServiceContractPhotocopier.GeneralSetup.MasterForms
             GridMT.Enabled = !editing;   // lock row navigation while editing
         }
 
+        // 1.5.0.17: the Rounding choices. The first letter is what is stored (R / U / D).
+        internal const string ROUND_HALF_UP = "R - Round (half up)";
+        internal const string ROUND_UP = "U - Round up";
+        internal const string ROUND_DOWN = "D - Round down";
+
+        private static string RoundingText(string code)
+        {
+            string c = (code ?? "").Trim().ToUpperInvariant();
+            return c == "U" ? ROUND_UP : c == "D" ? ROUND_DOWN : ROUND_HALF_UP;
+        }
+
+        private static string RoundingCode(string text)
+        {
+            string t = (text ?? "").Trim().ToUpperInvariant();
+            return t.StartsWith("U") ? "U" : t.StartsWith("D") ? "D" : "R";
+        }
+
+        /// <summary>The divisor as the grid/editor shows it: blank when it does not divide.</summary>
+        private static string DivisorText(DataRow r)
+        {
+            if (r == null || !r.Table.Columns.Contains("UsageDivisor") || r["UsageDivisor"] == DBNull.Value) return "";
+            decimal d = Convert.ToDecimal(r["UsageDivisor"]);
+            return ScpInvoiceBuilder.IsDivisor(d) ? d.ToString("0.####") : "";
+        }
+
         private void SetReadOnly(bool ro)
         {
             TxtCode.Properties.ReadOnly = true;
+            TxtDivisor.Properties.ReadOnly = ro;
+            CmbDivRounding.Properties.ReadOnly = ro;
             TxtDesc.Properties.ReadOnly = ro;
             TxtStockCode.Properties.ReadOnly = ro;
             TxtMultiPriceCode.Properties.ReadOnly = ro;
@@ -96,7 +123,9 @@ namespace ServiceContractPhotocopier.GeneralSetup.MasterForms
             {
                 GridMT.DataSource = _dbSetting.GetDataTable(
                     "SELECT MeterTypeKey, MeterTypeCode, [Description], StockCode, MeterMultiPriceCode, " +
-                    "ChargesRate, MinimumCharges, RebateQtyInPercent, FOCQty, ISNULL(IsFlatCharge,'N') AS IsFlatCharge, ISNULL(IsRentalWaive,'N') AS IsRentalWaive, ISNULL(DefaultRole,'') AS DefaultRole, Inactive " +
+                    "ChargesRate, MinimumCharges, RebateQtyInPercent, FOCQty, ISNULL(IsFlatCharge,'N') AS IsFlatCharge, ISNULL(IsRentalWaive,'N') AS IsRentalWaive, ISNULL(DefaultRole,'') AS DefaultRole, Inactive, " +
+                    "CASE WHEN ISNULL(UsageDivisor,0) IN (0,1) THEN NULL ELSE UsageDivisor END AS UsageDivisor, " +
+                    "ISNULL(UsageDivisorRounding,'R') AS UsageDivisorRounding " +
                     "FROM [dbo].[zSCP_MeterType] ORDER BY MeterTypeCode", false);
             }
             catch (Exception ex) { XtraMessageBox.Show("Load failed:\r\n" + ex.Message, "Error"); }
@@ -122,6 +151,8 @@ namespace ServiceContractPhotocopier.GeneralSetup.MasterForms
             ChkFlatCharge.Checked = V(row, "IsFlatCharge") == "Y";
             ChkRentalWaive.Checked = V(row, "IsRentalWaive") == "Y";
             CmbDefaultRole.Text = V(row, "DefaultRole");
+            TxtDivisor.Text = DivisorText(row);
+            CmbDivRounding.Text = RoundingText(V(row, "UsageDivisorRounding"));
             SetReadOnly(true);
             SetEditMode(false);
         }
@@ -137,6 +168,8 @@ namespace ServiceContractPhotocopier.GeneralSetup.MasterForms
             ChkFlatCharge.Checked = false;
             ChkRentalWaive.Checked = false;
             CmbDefaultRole.Text = "";
+            TxtDivisor.Text = "";
+            CmbDivRounding.Text = ROUND_HALF_UP;
             SetReadOnly(true);
         }
 
@@ -164,6 +197,8 @@ namespace ServiceContractPhotocopier.GeneralSetup.MasterForms
             ChkFlatCharge.Checked = V(row, "IsFlatCharge") == "Y";
             ChkRentalWaive.Checked = V(row, "IsRentalWaive") == "Y";
             CmbDefaultRole.Text = V(row, "DefaultRole");
+            TxtDivisor.Text = DivisorText(row);
+            CmbDivRounding.Text = RoundingText(V(row, "UsageDivisorRounding"));
             SetReadOnly(false);
             TxtCode.Properties.ReadOnly = false;
             SetEditMode(true);
@@ -190,12 +225,21 @@ namespace ServiceContractPhotocopier.GeneralSetup.MasterForms
                 string fc = ChkFlatCharge.Checked ? "Y" : "N";
                 string rw = ChkRentalWaive.Checked ? "Y" : "N";
                 string drl = SQLString((CmbDefaultRole.Text ?? "").Trim().ToUpperInvariant());
+                // 1.5.0.17: "Divide usage by". Blank, 0 or 1 = no divide, stored as NULL so every
+                // meter type that never asked for it stays exactly as it was.
+                string divTxt = (TxtDivisor.Text ?? "").Trim();
+                decimal div = 0m;
+                if (divTxt.Length > 0 && (!decimal.TryParse(divTxt, out div) || div < 0m))
+                { XtraMessageBox.Show("Divide usage by must be a number above 0 (blank = no divide).", "Validation", MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
+                string divSql = ScpInvoiceBuilder.IsDivisor(div)
+                    ? div.ToString("0.####", System.Globalization.CultureInfo.InvariantCulture) : "NULL";
+                string dr = RoundingCode(CmbDivRounding.Text);
                 if (_isNewRow || _selectedKey == 0)
-                    _dbSetting.ExecuteNonQuery("INSERT INTO [dbo].[zSCP_MeterType] (MeterTypeCode,[Description],StockCode,MeterMultiPriceCode,MinimumCharges,ChargesRate,RebateQtyInPercent,FOCQty,IsFlatCharge,IsRentalWaive,DefaultRole,Inactive) VALUES " +
-                        "(N'" + c + "',N'" + d + "',N'" + s + "',N'" + m + "'," + mc.ToString("0.00") + "," + cr.ToString("0.000000") + "," + rq.ToString("0.00") + "," + fq.ToString("0.00") + ",'" + fc + "','" + rw + "',N'" + drl + "','" + ia + "')");
+                    _dbSetting.ExecuteNonQuery("INSERT INTO [dbo].[zSCP_MeterType] (MeterTypeCode,[Description],StockCode,MeterMultiPriceCode,MinimumCharges,ChargesRate,RebateQtyInPercent,FOCQty,IsFlatCharge,IsRentalWaive,DefaultRole,Inactive,UsageDivisor,UsageDivisorRounding) VALUES " +
+                        "(N'" + c + "',N'" + d + "',N'" + s + "',N'" + m + "'," + mc.ToString("0.00") + "," + cr.ToString("0.000000") + "," + rq.ToString("0.00") + "," + fq.ToString("0.00") + ",'" + fc + "','" + rw + "',N'" + drl + "','" + ia + "'," + divSql + ",'" + dr + "')");
                 else
                     _dbSetting.ExecuteNonQuery("UPDATE [dbo].[zSCP_MeterType] SET [Description]=N'" + d + "',StockCode=N'" + s + "',MeterMultiPriceCode=N'" + m + "'," +
-                        "MinimumCharges=" + mc.ToString("0.00") + ",ChargesRate=" + cr.ToString("0.000000") + ",RebateQtyInPercent=" + rq.ToString("0.00") + ",FOCQty=" + fq.ToString("0.00") + ",IsFlatCharge='" + fc + "',IsRentalWaive='" + rw + "',DefaultRole=N'" + drl + "',Inactive='" + ia + "',LastModified=GETDATE() WHERE MeterTypeKey=" + _selectedKey);
+                        "MinimumCharges=" + mc.ToString("0.00") + ",ChargesRate=" + cr.ToString("0.000000") + ",RebateQtyInPercent=" + rq.ToString("0.00") + ",FOCQty=" + fq.ToString("0.00") + ",IsFlatCharge='" + fc + "',IsRentalWaive='" + rw + "',DefaultRole=N'" + drl + "',Inactive='" + ia + "',UsageDivisor=" + divSql + ",UsageDivisorRounding='" + dr + "',LastModified=GETDATE() WHERE MeterTypeKey=" + _selectedKey);
                 _isNewRow = false;
                 LoadGrid();
                 SetReadOnly(true);

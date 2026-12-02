@@ -377,6 +377,9 @@ namespace ServiceContractPhotocopier.ServiceContract.OperationForms
                     nr["Role"] = role;
                     nr["IsFlat"] = typeFlat || typeWaive;
                     nr["IsWaive"] = ScpStrategy.IsWaiveRole(role, typeWaive);
+                    // 1.5.0.17: the type's own divisor -- the template row is another meter's.
+                    nr["UsageDivisor"] = t != null ? Dec(t["UsageDivisor"]) : 0m;
+                    nr["UsageDivisorRounding"] = t != null ? S(t["UsageDivisorRounding"]) : "R";
                     // Never read: it starts where the screen says it starts.
                     nr["LastReadDate"] = DBNull.Value;
                     nr["CurrentReading"] = 0m;
@@ -494,7 +497,8 @@ namespace ServiceContractPhotocopier.ServiceContract.OperationForms
                     "SELECT MeterTypeCode, ISNULL([Description],'') AS [Description], " +
                     "ISNULL(NULLIF(ACItemCode,''), ISNULL(StockCode,'')) AS ACItemCode, " +
                     "ISNULL(MeterMultiPriceCode,'') AS MeterMultiPriceCode, " +
-                    "ISNULL(IsFlatCharge,'N') AS IsFlatCharge, ISNULL(IsRentalWaive,'N') AS IsRentalWaive " +
+                    "ISNULL(IsFlatCharge,'N') AS IsFlatCharge, ISNULL(IsRentalWaive,'N') AS IsRentalWaive, " +
+                    "ISNULL(UsageDivisor,0) AS UsageDivisor, ISNULL(UsageDivisorRounding,'R') AS UsageDivisorRounding " +   // 1.5.0.17
                     "FROM dbo.zSCP_MeterType", false);
                 foreach (DataRow r in t.Rows) map[S(r["MeterTypeCode"]).Trim()] = r;
             }
@@ -657,6 +661,8 @@ namespace ServiceContractPhotocopier.ServiceContract.OperationForms
             ln.FocResetCount = ScpInvoiceJobs.FocResetCountFor(r, _year, _month);
             ln.NewMoneyRules = Bool(r["NewMoneyRules"]);
             ln.TierIncremental = r.Table.Columns.Contains("TierIncremental") && Bool(r["TierIncremental"]);
+            ScpInvoiceBuilder.ReadDivisor(ln, r);   // 1.5.0.17
+            ScpInvoiceBuilder.ReadWaive(ln, r);     // 1.5.0.17
             ScpInvoiceBuilder.ComputeCharge(ln, ladders);
             if (withMin && Bool(r["UseMin"])) { ln.Charge = ln.MinCharges; ln.UseMin = true; }
             return ln;
@@ -759,6 +765,17 @@ namespace ServiceContractPhotocopier.ServiceContract.OperationForms
             else
             {
                 sb.AppendLine(Step("Copies", "current " + N0(current) + " - initial " + N0(last) + " = " + N0(usage)));
+            }
+            // 1.5.0.17: a meter type that divides its usage (counted in A4, billed per A1) does it
+            // here, before FOC and the price -- the same step the engine takes.
+            if (a != null && ScpInvoiceBuilder.IsDivisor(a.UsageDivisor) && usage > 0m)
+            {
+                decimal divided = ScpInvoiceBuilder.DivideUsage(usage, a.UsageDivisor, a.UsageDivisorRounding);
+                string how = a.UsageDivisorRounding == ScpInvoiceBuilder.DIVISOR_UP ? "rounded up"
+                           : a.UsageDivisorRounding == ScpInvoiceBuilder.DIVISOR_DOWN ? "rounded down" : "rounded";
+                sb.AppendLine(Step("Divide", N0(usage) + " / " + a.UsageDivisor.ToString("0.####") + " = " + N0(divided) +
+                                   " (" + how + ")"));
+                usage = divided;
             }
             if (a == null) return;
 

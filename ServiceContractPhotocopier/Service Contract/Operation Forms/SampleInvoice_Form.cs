@@ -51,6 +51,7 @@ namespace ServiceContractPhotocopier
         public bool ShowModel = true;
         public bool ShowSerial = true;
         public bool ShowUnits = true;
+        public bool ShowReadings = true;
         private readonly string _formatName;
         private readonly bool _rentalSeparate;
         private readonly bool _perMachine;
@@ -103,6 +104,9 @@ namespace ServiceContractPhotocopier
         /// <summary>The rental billed a month ahead, as the contract screen has it (ATP-10): the sample's
         /// rental line then pays for NEXT month, "(14/36) OCT 2026". Set by the caller.</summary>
         public bool RentalInAdvance;
+
+        /// <summary>Every rental as one lump-sum line, 1 MTH at the total, as the contract has it.</summary>
+        public bool RentalLumpSum;
 
         private void OnFormLoad(object sender, EventArgs e)
         {
@@ -193,6 +197,33 @@ namespace ServiceContractPhotocopier
 
         private Dictionary<string, string> _chargeItems;
 
+        /// <summary>1.5.0.17: the meter type's "divide usage by N" and its rounding, so a plotter's
+        /// sample line shows the same "678 (5423/8)" the invoice will.</summary>
+        private void ApplyDivisorOf(string meterTypeCode, MeterBillLine l)
+        {
+            if (_divisors == null)
+            {
+                _divisors = new Dictionary<string, object[]>(StringComparer.OrdinalIgnoreCase);
+                try
+                {
+                    DataTable t = _db.GetDataTable(
+                        "SELECT MeterTypeCode, ISNULL(UsageDivisor,0) AS UsageDivisor, " +
+                        "ISNULL(UsageDivisorRounding,'R') AS UsageDivisorRounding FROM dbo.zSCP_MeterType", false);
+                    foreach (DataRow r in t.Rows)
+                        _divisors[Convert.ToString(r["MeterTypeCode"]).Trim()] =
+                            new object[] { Convert.ToDecimal(r["UsageDivisor"]), Convert.ToString(r["UsageDivisorRounding"]) };
+                }
+                catch { }
+            }
+            object[] v;
+            if (!_divisors.TryGetValue((meterTypeCode ?? "").Trim(), out v)) return;
+            l.UsageDivisor = (decimal)v[0];
+            string rd = ((string)v[1] ?? "").Trim().ToUpperInvariant();
+            l.UsageDivisorRounding = rd.Length > 0 ? rd[0] : ScpInvoiceBuilder.DIVISOR_ROUND;
+        }
+
+        private Dictionary<string, object[]> _divisors;
+
         /// <summary>Every tier ladder in the book, plus the own-ladders the machines on THIS contract
         /// are carrying. Without it the preview priced tiered meters at their flat rate — which for a
         /// meter that has only a ladder is nothing, so the sample showed a black line at RM 0.00, and
@@ -234,12 +265,14 @@ namespace ServiceContractPhotocopier
                     l.MeterTypeCode = type;
                     l.MeterTypeName = Str(mr, "Description");
                     l.ACItemCode = ChargeItemOf(type);
+                    ApplyDivisorOf(type, l);   // 1.5.0.17
                     l.NewMoneyRules = _hasFormat;
                     l.TierIncremental = Str(mr, "TierMode").Trim().ToUpperInvariant() == "I";   // ATP-3: per meter
                     l.MachineLineShows = _machineLineShows;
                     l.ShowModel = ShowModel;
                     l.ShowSerial = ShowSerial;
                     l.ShowUnits = ShowUnits;
+                    l.ShowReadings = ShowReadings;
                     l.AuditDate = period;
                     l.LastDate = period.AddMonths(-1);
                     l.PeriodEnd = period;
@@ -445,7 +478,8 @@ namespace ServiceContractPhotocopier
             foreach (string inv in order)
             {
                 List<ScpFoldedLine> rows = ScpInvoiceLayout.FoldWith(
-                    byInvoice[inv], _rentalMode, _meterMode, _hasFormat, _legacyRentalFold);
+                    byInvoice[inv], _rentalMode, _meterMode, _hasFormat, _legacyRentalFold,
+                    RentalLumpSum && _hasFormat);
 
                 SampleInvoiceDoc doc = new SampleInvoiceDoc();
                 doc.Title = "TAX INVOICE";
@@ -480,7 +514,8 @@ namespace ServiceContractPhotocopier
                     // so a black line read "10,239 UNIT" -- ten thousand machines. The customer's
                     // own invoices print "pcs" there, and the posted document takes the UOM from the
                     // stock item rather than inventing one; this is the preview's stand-in for it.
-                    sl.Uom = (row.Leader.IsFlat || row.Leader.IsCommittedMin || row.Leader.IsWaiveMeter)
+                    sl.Uom = row.IsLumpSum ? ScpFoldedLine.LUMP_SUM_UOM
+                        : (row.Leader.IsFlat || row.Leader.IsCommittedMin || row.Leader.IsWaiveMeter)
                         ? "UNIT" : "PCS";
                     sl.Description = head;
                     // The description says what the line is and which models it is for. It does

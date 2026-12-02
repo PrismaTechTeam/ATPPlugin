@@ -25,6 +25,10 @@ namespace ServiceContractPhotocopier.GeneralSetup.MasterForms
         private CheckEdit ChkRentalWaive;
         private LabelControl LblDefaultRole;
         private ComboBoxEdit CmbDefaultRole;
+        // 1.5.0.17: "divide usage by N" (a plotter counted in A4, billed per A1 = / 8) + its rounding.
+        private LabelControl LblDivisor, LblDivRounding, LblDivHint;
+        private TextEdit TxtDivisor;
+        private ComboBoxEdit CmbDivRounding;
 
         private void InitializeComponent()
         {
@@ -49,6 +53,9 @@ namespace ServiceContractPhotocopier.GeneralSetup.MasterForms
             this.ChkRentalWaive = new CheckEdit();
             this.LblDefaultRole = new LabelControl();
             this.CmbDefaultRole = new ComboBoxEdit();
+            this.LblDivisor = new LabelControl(); this.TxtDivisor = new TextEdit();
+            this.LblDivRounding = new LabelControl(); this.CmbDivRounding = new ComboBoxEdit();
+            this.LblDivHint = new LabelControl();
 
             this.SuspendLayout();
             this.Text = "Meter Type"; this.ClientSize = new Size(1050, 720);
@@ -88,6 +95,7 @@ namespace ServiceContractPhotocopier.GeneralSetup.MasterForms
             AddCol(this.GridViewMT, "ChargesRate", "Charges Rate", 100); AddCol(this.GridViewMT, "MinimumCharges", "Min. Charges", 100);
             AddCol(this.GridViewMT, "RebateQtyInPercent", "Rebate Qty (%)", 100); AddCol(this.GridViewMT, "FOCQty", "FOC (Qty)", 80);
             AddCol(this.GridViewMT, "DefaultRole", "Default Role", 90);
+            AddCol(this.GridViewMT, "UsageDivisor", "Divide By", 70);
             AddCol(this.GridViewMT, "Inactive", "Inactive", 60);
 
             this.GrpDetail.Text = "Detail"; this.GrpDetail.Location = new Point(14, 396); this.GrpDetail.Size = new Size(1020, 310);
@@ -113,9 +121,18 @@ namespace ServiceContractPhotocopier.GeneralSetup.MasterForms
             this.CmbDefaultRole.Properties.Items.AddRange(new object[] { "", "BK", "CL", "RENTAL", "WAIVE", "COMMIT", "NA" });
             this.CmbDefaultRole.Properties.TextEditStyle = DevExpress.XtraEditors.Controls.TextEditStyles.DisableTextEditor; y += gap;
 
-            Lbl(this.LblChargesRate, "Charges Rate (Base UOM)", lX, y); this.TxtChargesRate.Location = new Point(eX, y); this.TxtChargesRate.Width = 150; y += gap;
+            Lbl(this.LblChargesRate, "Charges Rate (Base UOM)", lX, y); this.TxtChargesRate.Location = new Point(eX, y); this.TxtChargesRate.Width = 150;
+            // 1.5.0.17: right-hand column, beside the price it changes the meaning of.
+            Lbl(this.LblDivisor, "Divide usage by", eX + eW + 20, y);
+            this.TxtDivisor.Location = new Point(eX + eW + 115, y); this.TxtDivisor.Width = 80;
+            this.LblDivHint.Text = "blank / 1 = no divide";
+            this.LblDivHint.Location = new Point(eX + eW + 205, y + 3); y += gap;
 
-            Lbl(this.LblMinCharges, "Minimum Charges", lX, y); this.TxtMinCharges.Location = new Point(eX, y); this.TxtMinCharges.Width = 150; y += gap;
+            Lbl(this.LblMinCharges, "Minimum Charges", lX, y); this.TxtMinCharges.Location = new Point(eX, y); this.TxtMinCharges.Width = 150;
+            Lbl(this.LblDivRounding, "Rounding", eX + eW + 20, y);
+            this.CmbDivRounding.Location = new Point(eX + eW + 115, y); this.CmbDivRounding.Width = 190;
+            this.CmbDivRounding.Properties.Items.AddRange(new object[] { ROUND_HALF_UP, ROUND_UP, ROUND_DOWN });
+            this.CmbDivRounding.Properties.TextEditStyle = DevExpress.XtraEditors.Controls.TextEditStyles.DisableTextEditor; y += gap;
 
             Lbl(this.LblFOCQty, "FOC Qty", lX, y); this.TxtFOCQty.Location = new Point(eX, y); this.TxtFOCQty.Width = 150; y += gap;
 
@@ -125,6 +142,9 @@ namespace ServiceContractPhotocopier.GeneralSetup.MasterForms
             this.GrpDetail.Controls.Add(this.ChkFlatCharge);
             this.GrpDetail.Controls.Add(this.ChkRentalWaive);
             this.GrpDetail.Controls.Add(this.LblDefaultRole); this.GrpDetail.Controls.Add(this.CmbDefaultRole);
+            this.GrpDetail.Controls.Add(this.LblDivisor); this.GrpDetail.Controls.Add(this.TxtDivisor);
+            this.GrpDetail.Controls.Add(this.LblDivHint);
+            this.GrpDetail.Controls.Add(this.LblDivRounding); this.GrpDetail.Controls.Add(this.CmbDivRounding);
             this.GrpDetail.Controls.Add(this.LblDesc); this.GrpDetail.Controls.Add(this.TxtDesc);
             this.GrpDetail.Controls.Add(this.LblStock); this.GrpDetail.Controls.Add(this.TxtStockCode);
             this.GrpDetail.Controls.Add(this.LblMultiPrice); this.GrpDetail.Controls.Add(this.TxtMultiPriceCode);

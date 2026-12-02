@@ -32,8 +32,8 @@ namespace ServiceContractPhotocopier.GeneralSetup.MasterForms
                 try { dpi = this.DeviceDpi; } catch { }
                 AutoCount.Images.IAutoCountImage img =
                     AutoCount.Images.ImageHelper.GetAutoCountImage(new System.Drawing.SizeF(dpi, dpi));
-                BtnSave.ImageOptions.Image = img.GetLargeImage_Save();
-                BtnCancel.ImageOptions.Image = img.GetLargeImage_Cancel();
+                BtnSave.ImageOptions.Image = ServiceContractPhotocopier.Classes.ScpImage.Get(img, "GetLargeImage_Save");
+                BtnCancel.ImageOptions.Image = ServiceContractPhotocopier.Classes.ScpImage.Get(img, "GetLargeImage_Cancel");
             }
             catch { }   // icons are cosmetic — never block the form
         }

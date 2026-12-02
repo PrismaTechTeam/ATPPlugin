@@ -19,7 +19,8 @@ namespace ServiceContractPhotocopier.ServiceContract.OperationForms
     /// </summary>
     // SingleInstanceThreadForm(..., mergeMainMenu: true) merges AutoCount's main menu bar (File,
     // G/L, A/R, ... Service & Contract) into this window - the native "navbar" look.
-    [AutoCount.PlugIn.MenuItem("Maintain Service Item", MenuOrder = 210, ShowAsDialog = false)]
+    // Off the menu (user, 21/10): machines are kept from the contract.
+    // [AutoCount.PlugIn.MenuItem("Maintain Service Item", MenuOrder = 210, ShowAsDialog = false)]
     [AutoCount.Application.SingleInstanceThreadForm(FormWindowState.Maximized, true)]
     public class zSCP2_ServiceItemLst_Form : zSCP2_ContractLst_Form
     {
@@ -76,6 +77,19 @@ namespace ServiceContractPhotocopier.ServiceContract.OperationForms
             string no = row["ServiceItemNo"] == null ? "" : row["ServiceItemNo"].ToString();
             string serial = row.Table.Columns.Contains("SerialNumber") && row["SerialNumber"] != DBNull.Value
                 ? row["SerialNumber"].ToString() : "";
+            // Replace Machine: a machine of a replacement pair is not deleted (the same rule as the contract editor's delete).
+            try
+            {
+                foreach (ServiceContractPhotocopier.Classes.MachineReplaceLink l in ServiceContractPhotocopier.Classes.ScpMachineReplace.Links(_dbSetting, 0))
+                    if (l.OldItemKey == itemKey || l.NewItemKey == itemKey)
+                    {
+                        XtraMessageBox.Show(no + " is part of a machine replacement (" + ServiceContractPhotocopier.Classes.ScpMachineReplace.OldText(l) + ").\r\n\r\n" +
+                            "It cannot be deleted: the replaced machine keeps the contract's history, and the machine that replaced it carries on its rental.",
+                            "Delete Service Item", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                        return;
+                    }
+            }
+            catch { }
             // Same two-stage flow as the contract editor's delete: an impact summary (with the real
             // reading count), then a typed confirmation — a machine's whole reading history dies here.
             int readings = 0;

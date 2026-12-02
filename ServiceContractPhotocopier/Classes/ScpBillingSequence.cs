@@ -228,7 +228,9 @@ namespace ServiceContractPhotocopier.Classes
                     "          JOIN dbo.zSCP2_ItemMeter m2 ON m2.ItemMeterKey = e.ItemMeterKey " +
                     "          JOIN dbo.zSCP2_Item i2 ON i2.ItemKey = m2.ItemKey " +
                     "         WHERE i2.ContractKey IN (" + inList + ") AND ISNULL(e.InvoicedDocNo,'') <> '') s " +
-                    "  JOIN dbo.zSCP2_Item i ON i.ContractKey = s.ContractKey AND ISNULL(i.Inactive,'N') = 'N' " +
+                    // Replace Machine: a machine counts for the periods it bills (the replaced one up to its last, the new one from its first)
+                    "  JOIN dbo.zSCP2_Item i ON i.ContractKey = s.ContractKey AND " + ScpMachineReplace.LiveItemSqlAt(db, "i", "s.Y * 100 + s.M") +
+                    "   AND " + ScpMachineReplace.WindowSqlAt(db, "i", "s.Y * 100 + s.M") + " " +
                     "  JOIN dbo.zSCP2_Contract c ON c.ContractKey = i.ContractKey AND ISNULL(c.Inactive,'N') = 'N' " +
                     "  JOIN dbo.zSCP2_ItemMeter m ON m.ItemKey = i.ItemKey " +
                     "  LEFT JOIN dbo.zSCP_MeterType mt ON mt.MeterTypeCode = m.MeterTypeCode " +

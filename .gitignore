@@ -75,3 +75,9 @@ Type Of BillingFormat/*.pdf
 # stops offering them, because they are rebuilt from the .cs beside them by run.ps1.
 tests/**/*.exe
 
+
+# Python bytecode (the migration tools run with python -I)
+__pycache__/
+*.pyc
+# Empty stderr captures of background replay runs
+tools/v8-migration/replay/*.err

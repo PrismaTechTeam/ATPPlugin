@@ -58,19 +58,19 @@ namespace ServiceContractPhotocopier.GeneralSetup.MasterForms
                 try { dpi = this.DeviceDpi; } catch { }
                 AutoCount.Images.IAutoCountImage img =
                     AutoCount.Images.ImageHelper.GetAutoCountImage(new System.Drawing.SizeF(dpi, dpi));
-                BtnNew.ImageOptions.Image = img.GetLargeImage_New();
-                BtnEdit.ImageOptions.Image = img.GetLargeImage_Edit();
-                BtnCopyNew.ImageOptions.Image = img.GetLargeImage_CopyTo2();
-                BtnSave.ImageOptions.Image = img.GetLargeImage_Save();
-                BtnCancel.ImageOptions.Image = img.GetLargeImage_Cancel();
-                BtnDelete.ImageOptions.Image = img.GetLargeImage_Delete2();
-                BtnRefresh.ImageOptions.Image = img.GetLargeImage_Refresh();
+                BtnNew.ImageOptions.Image = ServiceContractPhotocopier.Classes.ScpImage.Get(img, "GetLargeImage_New");
+                BtnEdit.ImageOptions.Image = ServiceContractPhotocopier.Classes.ScpImage.Get(img, "GetLargeImage_Edit");
+                BtnCopyNew.ImageOptions.Image = ServiceContractPhotocopier.Classes.ScpImage.Get(img, "GetLargeImage_CopyTo2");
+                BtnSave.ImageOptions.Image = ServiceContractPhotocopier.Classes.ScpImage.Get(img, "GetLargeImage_Save");
+                BtnCancel.ImageOptions.Image = ServiceContractPhotocopier.Classes.ScpImage.Get(img, "GetLargeImage_Cancel");
+                BtnDelete.ImageOptions.Image = ServiceContractPhotocopier.Classes.ScpImage.Get(img, "GetLargeImage_Delete2");
+                BtnRefresh.ImageOptions.Image = ServiceContractPhotocopier.Classes.ScpImage.Get(img, "GetLargeImage_Refresh");
                 try
                 {
                     System.Drawing.Image door = DevExpress.Images.ImageResourceCache.Default.GetImage("images/xaf/action_exit_32x32.png");
-                    BtnExit.ImageOptions.Image = door ?? img.GetLargeImage_Close();
+                    BtnExit.ImageOptions.Image = door ?? ServiceContractPhotocopier.Classes.ScpImage.Get(img, "GetLargeImage_Close");
                 }
-                catch { BtnExit.ImageOptions.Image = img.GetLargeImage_Close(); }
+                catch { BtnExit.ImageOptions.Image = ServiceContractPhotocopier.Classes.ScpImage.Get(img, "GetLargeImage_Close"); }
             }
             catch { }
         }

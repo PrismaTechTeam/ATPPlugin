@@ -26,6 +26,15 @@ namespace ServiceContractPhotocopier.Data
         public const string KEY_ATP_API_BASE_URL = "ATP_API_BASE_URL";
         public const string DEFAULT_ATP_API_BASE_URL = "http://localhost:5007";
 
+        /// <summary>Plug-in auto-update from S3 (ScpPluginUpdater). "Y" (default) = install a newer
+        /// release into the book by itself and tell the user to log in again; "N" = off.</summary>
+        public const string KEY_PLUGIN_AUTO_UPDATE = "PLUGIN_AUTO_UPDATE";
+
+        /// <summary>The ATP API as the internet reaches it (PUMS webhooks). Inter-Billing Setup's footer
+        /// pings {this}/api/ping and shows a green / amber / red light.</summary>
+        public const string KEY_ATP_API_PUBLIC_URL = "ATP_API_PUBLIC_URL";
+        public const string DEFAULT_ATP_API_PUBLIC_URL = "https://atpwebhook.prismatechnology.com.my";
+
         // === Meter Reading API integration (combined Service Contract module v2) ===
 
         /// <summary>Base URL of the PUMS meter-reading API (no trailing path). Default points to a local mock.</summary>

@@ -123,10 +123,13 @@ namespace ServiceContractPhotocopier.Classes
             decimal groupUsage = 0m;
             foreach (MeterBillLine m in set)
             {
-                decimal u = m.Current - m.Last;
-                if (u < 0m) u = 0m;
+                // The same reading-to-usage step as every line (1.5.0.17: divided when the meter
+                // type says so), so a group's pooled copies are in the units its lines bill.
+                decimal u = ScpInvoiceBuilder.MeterUsage(m);
                 m.Usage = u;
-                groupUsage += u;
+                // 1.5.0.17: a waive takes this machine's copies out before the group is priced.
+                m.WaivedQty = ScpInvoiceBuilder.WaiveApplied(m.WaiveQty, u);
+                groupUsage += u - m.WaivedQty;
             }
 
             // The free copies refresh every reset period, and every machine on one contract bills over
@@ -161,12 +164,12 @@ namespace ServiceContractPhotocopier.Classes
                 m.MultiPriceCode = key;
                 decimal mine = i == set.Count - 1
                     ? freeCopies - givenFree
-                    : (groupUsage > 0m ? Math.Floor(freeCopies * m.Usage / groupUsage) : 0m);
+                    : (groupUsage > 0m ? Math.Floor(freeCopies * (m.Usage - m.WaivedQty) / groupUsage) : 0m);
                 if (mine < 0m) mine = 0m;
-                if (mine > m.Usage) mine = m.Usage;
+                if (mine > m.Usage - m.WaivedQty) mine = m.Usage - m.WaivedQty;
                 givenFree += mine;
 
-                decimal billed = m.Usage - mine;
+                decimal billed = m.Usage - m.WaivedQty - mine;
                 if (billed < 0m) billed = 0m;
 
                 // The rebate stays a per-machine deduction in COPIES, floored on each and then added

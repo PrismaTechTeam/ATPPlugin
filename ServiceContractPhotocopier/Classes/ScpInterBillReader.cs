@@ -35,6 +35,14 @@ namespace ServiceContractPhotocopier.Classes
         public string MeterLineMode = "S";
         public string RentalSeparateInvoice = "N";
         public string MachineLineShows = "L";
+        /// <summary>Every rental as one lump-sum line, 1 MTH (v21). 'N' from a book without it.</summary>
+        public string RentalLumpSum = "N";
+        /// <summary>What prints under each charge -- model, serials, unit count, readings (v16, v17,
+        /// v22). 'Y' from a book without them, which is what such a book prints.</summary>
+        public string ShowModelOnLine = "Y";
+        public string ShowSerialOnLine = "Y";
+        public string ShowUnitsOnLine = "Y";
+        public string ShowReadingsOnLine = "Y";
         public int BillingDay = 1;
 
         /// <summary>The rest of how their contract bills, carried the same way (29/9, user: "必须带过来
@@ -346,7 +354,74 @@ namespace ServiceContractPhotocopier.Classes
                     }
                 }
             }
+            FillLumpSum(connectionString, list);
             return list;
+        }
+
+        /// <summary>Their lump-sum rental flag, asked on its own: a book still on an older plug-in has
+        /// no such column, and that must cost only this flag, not the whole list.</summary>
+        private static void FillLumpSum(string connectionString, List<ScpRemoteContract> list)
+        {
+            if (list == null || list.Count == 0) return;
+            try
+            {
+                Dictionary<long, ScpRemoteContract> byKey = new Dictionary<long, ScpRemoteContract>();
+                foreach (ScpRemoteContract c in list) byKey[c.ContractKey] = c;
+                using (SqlConnection cn = new SqlConnection(connectionString))
+                using (SqlCommand cmd = new SqlCommand(
+                    "SELECT ContractKey FROM dbo.zSCP2_Contract WHERE ISNULL(RentalLumpSum,'N') = 'Y'", cn))
+                {
+                    cn.Open();
+                    using (SqlDataReader r = cmd.ExecuteReader())
+                        while (r.Read())
+                        {
+                            ScpRemoteContract c;
+                            if (byKey.TryGetValue(Convert.ToInt64(r[0]), out c)) c.RentalLumpSum = "Y";
+                        }
+                }
+            }
+            catch { }
+            FillPrintTicks(connectionString, list);
+        }
+
+        /// <summary>Their "under each charge, print" ticks. Each column is asked for only if their
+        /// book has it, so an older plug-in costs only the ticks it lacks.</summary>
+        private static void FillPrintTicks(string connectionString, List<ScpRemoteContract> list)
+        {
+            try
+            {
+                Dictionary<long, ScpRemoteContract> byKey = new Dictionary<long, ScpRemoteContract>();
+                foreach (ScpRemoteContract c in list) byKey[c.ContractKey] = c;
+                using (SqlConnection cn = new SqlConnection(connectionString))
+                {
+                    cn.Open();
+                    List<string> have = new List<string>();
+                    using (SqlCommand q = new SqlCommand(
+                        "SELECT name FROM sys.columns WHERE object_id = OBJECT_ID(N'dbo.zSCP2_Contract') " +
+                        "AND name IN ('ShowModelOnLine','ShowSerialOnLine','ShowUnitsOnLine','ShowReadingsOnLine')", cn))
+                    using (SqlDataReader r = q.ExecuteReader())
+                        while (r.Read()) have.Add(r.GetString(0));
+                    if (have.Count == 0) return;
+                    string cols = "";
+                    foreach (string h in have) cols += ", ISNULL(" + h + ",'Y') AS " + h;
+                    using (SqlCommand cmd = new SqlCommand("SELECT ContractKey" + cols + " FROM dbo.zSCP2_Contract", cn))
+                    using (SqlDataReader r = cmd.ExecuteReader())
+                        while (r.Read())
+                        {
+                            ScpRemoteContract c;
+                            if (!byKey.TryGetValue(Convert.ToInt64(r[0]), out c)) continue;
+                            foreach (string h in have)
+                            {
+                                string v = Convert.ToString(r[h]).Trim().ToUpperInvariant() == "N" ? "N" : "Y";
+                                if (h == "ShowModelOnLine") c.ShowModelOnLine = v;
+                                else if (h == "ShowSerialOnLine") c.ShowSerialOnLine = v;
+                                else if (h == "ShowUnitsOnLine") c.ShowUnitsOnLine = v;
+                                else c.ShowReadingsOnLine = v;
+                            }
+                        }
+                }
+            }
+            catch { }
         }
 
         /// <summary>One named contract of theirs, or null if it is not there any more. Asked about a
@@ -390,6 +465,10 @@ namespace ServiceContractPhotocopier.Classes
                         c.Inactive = Str(r["Inactive"]).ToUpperInvariant() == "Y";
                         c.MachineCount = Convert.ToInt32(r["Machines"]);
                         HowTheyBill(c, r);
+                        List<ScpRemoteContract> one = new List<ScpRemoteContract>();
+                        one.Add(c);
+                        r.Close();
+                        FillLumpSum(connectionString, one);
                         return c;
                     }
                 }

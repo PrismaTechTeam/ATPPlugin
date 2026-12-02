@@ -85,6 +85,14 @@ namespace ServiceContractPhotocopier
 
         public bool ResultShowUnits = true;
 
+        /// <summary>The Current / Previous / Usage rows under a copy charge (v22).</summary>
+        public bool ResultShowReadings = true;
+
+        /// <summary>Every rental as ONE line: Qty 1, UOM MTH, at the machines' rentals added up.</summary>
+        public bool ResultRentalLumpSum;
+
+        private const string LUMP_CHARGE = "Monthly rental - one line, 1 MTH";
+
         public DBSetting Db;
 
         public Action ShowSample;
@@ -153,10 +161,15 @@ namespace ServiceContractPhotocopier
             ChkShowModel.Checked = ResultShowModel;
             ChkShowSerial.Checked = ResultShowSerial;
             ChkShowUnits.Checked = ResultShowUnits;
+            ChkShowReadings.Checked = ResultShowReadings;
+            ChkLumpSum.Checked = ResultRentalLumpSum;
+            ChkLumpSum.CheckedChanged += ChkLumpSum_Changed;
             RgSplit.EditValueChanged += RgSplit_Changed;
             BtnSample.Click += BtnSample_Click;
             BtnToggleOptions.Click += BtnToggleOptions_Click;
-            SetOptionsShown(!OptionsHiddenSaved());
+            // Opens on the billing-mode dropdown alone; Advanced brings the merge buttons and the
+            // invoice options back (user, 21/10).
+            SetOptionsShown(false);
             GridViewLines.FocusedRowChanged += GridViewLines_FocusedRowChanged;
             GridViewMachines.RowCellStyle += GridViewMachines_RowCellStyle;
             BtnSameModel.Click += BtnSameModel_Click;
@@ -184,6 +197,7 @@ namespace ServiceContractPhotocopier
             base.FormClosing += OnFormClosingGuard;
             BuildMachines();
             RebuildLines();
+            CboMode.EditValueChanged += CboMode_Changed;
         }
 
         private void BuildMachines()
@@ -379,6 +393,7 @@ namespace ServiceContractPhotocopier
             _dtLines.Columns.Add("BillGroupN", typeof(int));
             _dtLines.Columns.Add("BillGroup1", typeof(string));
             _dtLines.Columns.Add("Pad", typeof(string));
+            _dtLines.Columns.Add("Lump", typeof(bool));
             _dtLineMachines = new DataTable("LineMachines");
             _dtLineMachines.Columns.Add("LineKey", typeof(string));
             _dtLineMachines.Columns.Add("ServiceItemNo", typeof(string));
@@ -387,9 +402,24 @@ namespace ServiceContractPhotocopier
             _dtLineMachines.Columns.Add("OwnRate", typeof(decimal));
             _dtLineMachines.Columns.Add("OwnBk", typeof(decimal));
             _dtLineMachines.Columns.Add("OwnCl", typeof(decimal));
-            foreach (Line L in Collect("R"))
+            if (ResultRentalLumpSum)
             {
-                AddLineRow(L, "Monthly rental", "OwnRate", 2);
+                // One rental row for the lot (per invoice, as the engine folds it): its machines'
+                // own rentals added up, printed as 1 MTH.
+                Line all = new Line();
+                all.Side = SIDE_R;
+                all.GroupCode = "";
+                all.Name = "All rentals";
+                foreach (Line L in Collect("R")) all.Rows.AddRange(L.Rows);
+                all.Rows.Sort();
+                if (all.Rows.Count > 0) AddLineRow(all, LUMP_CHARGE, "OwnRate", 2);
+            }
+            else
+            {
+                foreach (Line L in Collect("R"))
+                {
+                    AddLineRow(L, "Monthly rental", "OwnRate", 2);
+                }
             }
             foreach (Line L2 in Collect("M"))
             {
@@ -410,6 +440,7 @@ namespace ServiceContractPhotocopier
             ColInvoice.GroupIndex = (oneInvoice ? (-1) : 0);
             GridViewLines.ExpandAllGroups();
             RefreshSummary();
+            SyncModeCombo();
         }
 
         /// <summary>
@@ -448,14 +479,22 @@ namespace ServiceContractPhotocopier
             ScpLineTerms t;
             _terms.TryGetValue(ScpLineTerms.Key(L.Side, L.GroupCode), out t);
             decimal agreed = ((t == null) ? 0m : ((field == "OwnRate") ? t.UnitPrice : ((field == "OwnBk") ? t.BkPrice : t.ClPrice)));
+            bool lump = charge == LUMP_CHARGE;
+            if (lump) agreed = 0m;   // the line IS the total; there is no per-unit price to agree
             DataRow r = _dtLines.NewRow();
+            r["Lump"] = lump;
             r["LineName"] = NameWithMachines(L);
             r["Charge"] = charge;
             r["Units"] = part.Rows.Count;
             r["OnMachines"] = ((rates.Count == 1) ? rates[0].ToString((dp == 4) ? "n4" : "n2") : (rates.Count + " prices -> " + rates.Count + " lines"));
             r["UnitPrice"] = agreed;
             r["Monthly"] = ((!(field == "OwnRate")) ? "by usage" : ((agreed > 0m) ? (agreed * (decimal)part.Rows.Count).ToString("n2") : (SumOf(part, field).ToString("n2") + "  own")));
-            r["Terms"] = DescribeTerms(L, field);
+            r["Terms"] = lump ? "" : DescribeTerms(L, field);
+            if (lump)
+            {
+                r["OnMachines"] = "1 MTH  (lump sum)";
+                r["Monthly"] = SumOf(part, field).ToString("n2") + "  total";
+            }
             string lad = (string)(r["LadderText"] = ((t == null || field == "OwnRate") ? "" : ((field == "OwnBk") ? (t.LadderBk ?? "") : (t.LadderCl ?? ""))));
             r["Tiers"] = ((field == "OwnRate") ? "" : ((L.Rows.Count == 1) ? MachineLadderWords(L, field)
                 : DescribeLadder(lad, L, field) + (lad.Length > 0 && GroupEachTier(L, field == "OwnBk" ? "BK" : "CL") ? " · split price by tier" : "")));
@@ -1383,6 +1422,14 @@ namespace ServiceContractPhotocopier
 
         private void BtnTerms_Click(object sender, EventArgs e)
         {
+            if (IsLumpRow(GridViewLines.GetDataRow(GridViewLines.FocusedRowHandle)))
+            {
+                XtraMessageBox.Show("This rental prints as one lump-sum line: the machines' own rentals added up." +
+                    Environment.NewLine + Environment.NewLine +
+                    "To set a waive, untick \"Rental as one lump-sum line\" under Advanced first.",
+                    "Billing Setup", MessageBoxButtons.OK, MessageBoxIcon.Asterisk);
+                return;
+            }
             Line L = FocusedLine();
             if (L == null)
             {
@@ -1741,52 +1788,183 @@ namespace ServiceContractPhotocopier
         // ---------- the options band ----------
 
         private bool _optionsShown = true;
+        private System.Drawing.Point _namesHome;
 
-        /// <summary>Every button above the lists and the invoice options, shown or folded away. Folded, only
-        /// the toggle stays (at the left) and the invoice list moves up into their place; the choice is
-        /// remembered for this user.</summary>
+        /// <summary>The merge buttons and the invoice options (Advanced), shown or folded away. Folded, the
+        /// billing-mode dropdown does their work and the invoice list moves up into their place.
+        ///
+        /// <para>"Under each charge, print" stays either way (user, 2/11): what a customer sees on the
+        /// paper is asked for contract by contract, not only by whoever opens Advanced. Folded, it moves
+        /// to the left edge and the invoice list starts under it.</para></summary>
         private void SetOptionsShown(bool shown)
         {
             if (shown == _optionsShown) return;
-            int top = GrpTicked.Top;
-            int gap = (GrpNames.Bottom > GrpAll.Bottom ? GrpNames.Bottom : GrpAll.Bottom) + 1 - top;
-            GrpTicked.Visible = shown;
-            GrpAll.Visible = shown;
-            GrpSplit.Visible = shown;
-            GrpNames.Visible = shown;
-            BtnSample.Visible = shown;
-            BtnToggleOptions.Left = shown ? BtnSample.Right + 8 : BtnSample.Left;
+            int gridTop;
             if (shown)
             {
-                GridLines.Top += gap;
-                GridLines.Height -= gap;
+                GrpNames.Location = _namesHome;
+                gridTop = (GrpNames.Bottom > GrpAll.Bottom ? GrpNames.Bottom : GrpAll.Bottom) + 1;
             }
             else
             {
-                GridLines.Top -= gap;
-                GridLines.Height += gap;
+                _namesHome = GrpNames.Location;
+                GrpNames.Location = new System.Drawing.Point(GrpTicked.Left, GrpTicked.Top);
+                gridTop = GrpNames.Bottom + 1;
             }
+            GrpTicked.Visible = shown;
+            GrpAll.Visible = shown;
+            GrpSplit.Visible = shown;
+            int bottom = GridLines.Bottom;
+            GridLines.Top = gridTop;
+            GridLines.Height = bottom - gridTop;
             _optionsShown = shown;
-            BtnToggleOptions.Text = shown ? "Hide options" : "Show options";
+            BtnToggleOptions.Text = shown ? "Hide advanced" : "Advanced";
         }
 
         private void BtnToggleOptions_Click(object sender, EventArgs e)
         {
             SetOptionsShown(!_optionsShown);
-            try { ServiceContractPhotocopier.Data.PumsConfig.Set(Db, OptionsKey(), _optionsShown ? "N" : "Y"); } catch { }
         }
 
-        private bool OptionsHiddenSaved()
+        // ---------- the 15 billing modes ----------
+
+        /// <summary>Each mode as split | rental lines | BK and CL lines (Type Of BillingFormat\BILLING-MODE-LIST.md).
+        /// A = all on one line, M = one line per model, P = one line per machine, L = one lump-sum line
+        /// (Qty 1 MTH at the total). Index 0 is "Other".
+        /// 14 and 15 come from the October-2026 V8 invoices, where two customers billed in a shape none of
+        /// the first thirteen named: Tangkak (one invoice, rental and BK and CL each one line per machine --
+        /// MR2610.0883) and Fastrocom (rental apart as one lump-sum line, BK and CL one line per machine --
+        /// MR2610.0208 + MR2610.1268). Both were already reachable through Advanced; the modes only name them.</summary>
+        private static readonly string[] ModeShapes =
         {
-            try { return Db != null && ServiceContractPhotocopier.Data.PumsConfig.Get(Db, OptionsKey(), "N") == "Y"; }
-            catch { return false; }
+            null,
+            "ONE|A|A", "ONE|M|A", "ONE|A|P", "ONE|M|M",
+            "RS|A|A", "RS|M|A", "RS|A|P", "RS|M|P", "RS|P|P", "RS|P|A",
+            "PM|P|P",
+            "ONE|L|A", "RS|L|A",
+            "ONE|P|P", "RS|L|P"
+        };
+
+        private bool _syncingMode;
+
+        private static int ModeOf(object v)
+        {
+            if (v == null || v == DBNull.Value) return 0;
+            try { return Convert.ToInt32(v); } catch { return 0; }
         }
 
-        private static string OptionsKey()
+        /// <summary>Whether the machines' lines on one side already read as this layout. Judged on how
+        /// the machines are grouped, not on what the groups are called: a group's name never prints.</summary>
+        private bool SideIs(string column, bool rental, string kind)
         {
-            string user = "";
-            try { user = AutoCount.Authentication.UserSession.CurrentUserSession.LoginUserID ?? ""; } catch { }
-            return "PRICING_OPTIONS_HIDDEN_" + (user.Trim().Length > 0 ? user.Trim().ToUpperInvariant() : "ADMIN");
+            Dictionary<string, string> modelOfKey = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            Dictionary<string, string> keyOfModel = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            string first = null;
+            for (int i = 0; i < _dtMachines.Rows.Count; i++)
+            {
+                DataRow r = _dtMachines.Rows[i];
+                if (r.RowState == DataRowState.Deleted) continue;
+                if (rental ? !Flag(r, "HasRental") : (!Flag(r, "HasBk") && !Flag(r, "HasCl"))) continue;
+                string g = Convert.ToString(r[column]).Trim();
+                string key = g.Length > 0 ? "#" + g.ToUpperInvariant() : "=" + i;
+                string model = Convert.ToString(r["ItemCode"]).Trim();
+                if (kind == "A")
+                {
+                    if (first == null) first = key;
+                    else if (!string.Equals(first, key, StringComparison.OrdinalIgnoreCase)) return false;
+                }
+                else if (kind == "P")
+                {
+                    if (modelOfKey.ContainsKey(key)) return false;
+                    modelOfKey[key] = model;
+                }
+                else
+                {
+                    string had;
+                    if (modelOfKey.TryGetValue(key, out had) && !string.Equals(had, model, StringComparison.OrdinalIgnoreCase)) return false;
+                    if (keyOfModel.TryGetValue(model, out had) && !string.Equals(had, key, StringComparison.OrdinalIgnoreCase)) return false;
+                    modelOfKey[key] = model;
+                    keyOfModel[model] = key;
+                }
+            }
+            return true;
+        }
+
+        private bool ModeFits(int mode)
+        {
+            if (mode <= 0 || mode >= ModeShapes.Length) return false;
+            string[] p = ModeShapes[mode].Split('|');
+            if (p[0] == "PM") return ResultSplit == "PM" && !ResultRentalLumpSum;   // one invoice per machine: nothing left to merge
+            if ((p[1] == "L") != ResultRentalLumpSum) return false;
+            return ResultSplit == p[0] && (p[1] == "L" || SideIs("MergeGroup", true, p[1]))
+                && SideIs("MeterGroup", false, p[2]);
+        }
+
+        /// <summary>Show the mode the contract reads as now. The one already chosen stays while it still
+        /// fits (machines of one model read as "all on one line" and "per model" at once); anything none
+        /// of the fifteen describes shows as Other.</summary>
+        private void SyncModeCombo()
+        {
+            if (_syncingMode || _dtMachines == null) return;
+            int now = ModeOf(CboMode.EditValue);
+            int show = 0;
+            if (ModeFits(now)) show = now;
+            else
+                for (int m = 1; m < ModeShapes.Length; m++)
+                    if (ModeFits(m)) { show = m; break; }
+            _syncingMode = true;
+            try { CboMode.EditValue = show; }
+            finally { _syncingMode = false; }
+        }
+
+        private void CboMode_Changed(object sender, EventArgs e)
+        {
+            if (_syncingMode) return;
+            int mode = ModeOf(CboMode.EditValue);
+            if (mode == 0)
+            {
+                SetOptionsShown(true);
+                return;
+            }
+            ApplyMode(mode);
+        }
+
+        /// <summary>Set the invoice split and every machine's rental and BK and CL line the way the mode
+        /// says -- what the buttons under Advanced would do, in one go.</summary>
+        private void ApplyMode(int mode)
+        {
+            string[] p = ModeShapes[mode].Split('|');
+            _syncingMode = true;
+            try
+            {
+                if (ResultSplit != p[0])
+                {
+                    RgSplit.EditValue = p[0];   // asks first when the change would drop a rental waive
+                    if (ResultSplit != p[0]) return;   // the user kept the waive
+                }
+                ResultRentalLumpSum = p[1] == "L";
+                ChkLumpSum.Checked = ResultRentalLumpSum;
+                foreach (DataRow r in _dtMachines.Rows)
+                {
+                    if (r.RowState == DataRowState.Deleted) continue;
+                    r["MergeGroup"] = GroupFor(p[1], "RENTAL", r);
+                    r["MeterGroup"] = GroupFor(p[2], "COPIES", r);
+                    r["PrintsOn"] = LineNameOf(Convert.ToString(r["MergeGroup"]), Convert.ToString(r["ServiceItemNo"]));
+                }
+                _changed = true;
+            }
+            finally
+            {
+                _syncingMode = false;
+                RebuildLines();
+            }
+        }
+
+        private static string GroupFor(string kind, string allName, DataRow r)
+        {
+            if (kind == "A") return allName;
+            if (kind == "M") return ScpRentalGroupPrice.Sanitize(Convert.ToString(r["ItemCode"]));
+            return "";
         }
 
         private void BtnSample_Click(object sender, EventArgs e)
@@ -1797,6 +1975,7 @@ namespace ServiceContractPhotocopier
                 ResultShowModel = ChkShowModel.Checked;
                 ResultShowSerial = ChkShowSerial.Checked;
                 ResultShowUnits = ChkShowUnits.Checked;
+                ResultShowReadings = ChkShowReadings.Checked;
                 ShowSample();
             }
         }
@@ -2160,7 +2339,24 @@ namespace ServiceContractPhotocopier
             if (r == null)
             {
                 e.Cancel = true;
+                return;
             }
+            // A lump-sum row is the machines' total: no price to agree, and its minimums and waives
+            // stay with the machines.
+            if (IsLumpRow(r) && GridViewLines.FocusedColumn != ColLineLbl) e.Cancel = true;
+        }
+
+        private static bool IsLumpRow(DataRow r)
+        {
+            return r != null && r.Table.Columns.Contains("Lump") && r["Lump"] != DBNull.Value && Convert.ToBoolean(r["Lump"]);
+        }
+
+        private void ChkLumpSum_Changed(object sender, EventArgs e)
+        {
+            if (_syncingMode) return;
+            ResultRentalLumpSum = ChkLumpSum.Checked;
+            _changed = true;
+            RebuildLines();
         }
 
         private void GridViewLines_DisplayText(object sender, CustomColumnDisplayTextEventArgs e)
@@ -2304,6 +2500,7 @@ namespace ServiceContractPhotocopier
                     continue;
                 }
                 decimal agreed = ((r["UnitPrice"] == DBNull.Value) ? 0m : Convert.ToDecimal(r["UnitPrice"]));
+                if (IsLumpRow(r)) agreed = 0m;
                 int units = Convert.ToInt32(r["Units"]);
                 if (agreed > 0m)
                 {
@@ -2391,6 +2588,7 @@ namespace ServiceContractPhotocopier
             ResultShowModel = ChkShowModel.Checked;
             ResultShowSerial = ChkShowSerial.Checked;
             ResultShowUnits = ChkShowUnits.Checked;
+            ResultShowReadings = ChkShowReadings.Checked;
             List<string> unpriced = new List<string>();
             foreach (DataRow r in _dtLines.Rows)
             {

@@ -164,6 +164,10 @@ namespace ServiceContractPhotocopier.MeterReading.OperationForms
                               ", copies " + m.PrintedAmount.ToString("n2") +
                               (m.Charge > 0m ? ", short " + m.Charge.ToString("n2") : ", over the minimum")
                             : (m.IsFlat ? "" : "   " + Num(m.Last) + " → " + Num(m.Current) +
+                                               // 1.5.0.17: a dividing meter shows the step it took.
+                                               (ScpInvoiceBuilder.IsDivisor(m.UsageDivisor)
+                                                   ? " = " + Num(m.RawUsage) + " / " + m.UsageDivisor.ToString("0.####")
+                                                   : "") +
                                                " = " + Num(m.Usage));
                         g["What"] = "            " + Label(m) + detail;
                         g["Blocked"] = m.Current < m.Last;

@@ -21,6 +21,13 @@ namespace ServiceContractPhotocopier.Classes
         public string BillGroup = "";
         public string MachineNo = "";          // set when the contract bills one invoice per machine
         public bool RentalSide;                // the rental-only invoice of a contract that bills its rent apart
+        /// <summary>Rental Consolidation: this invoice is the consolidation's rental invoice (0 = a
+        /// contract's own invoice). Its rows come from several contracts; ContractNo shows the
+        /// consolidation's code and DebtorCode its customer.</summary>
+        public long ConsolKey;
+        public string ConsolName = "";
+        /// <summary>Every contract the invoice's rows belong to (one, except on a consolidation).</summary>
+        public HashSet<long> Contracts = new HashSet<long>();
 
         public HashSet<long> Machines = new HashSet<long>();
         public int MetersTotal;                // usage meters (BK / CL / other read counters) still to bill
@@ -270,10 +277,16 @@ namespace ServiceContractPhotocopier.Classes
             {
                 if (it.Year <= 0 || it.Month <= 0) continue;      // caller did not say which period
                 int p = it.Year * 100 + it.Month;
-                inBatch.Add(it.ContractKey + "|" + p);
-                nameOf[it.ContractKey] = it.ContractNo;
-                int had;
-                if (!earliestAsked.TryGetValue(it.ContractKey, out had) || p < had) earliestAsked[it.ContractKey] = p;
+                // A consolidated rental invoice speaks for every contract its machines belong to.
+                List<long> cks = new List<long>(it.Contracts);
+                if (cks.Count == 0) cks.Add(it.ContractKey);
+                foreach (long ck in cks)
+                {
+                    inBatch.Add(ck + "|" + p);
+                    if (!nameOf.ContainsKey(ck) || it.ConsolKey <= 0) nameOf[ck] = it.ContractNo;
+                    int had;
+                    if (!earliestAsked.TryGetValue(ck, out had) || p < had) earliestAsked[ck] = p;
+                }
             }
             if (earliestAsked.Count == 0) return waiting;
 
@@ -372,19 +385,20 @@ namespace ServiceContractPhotocopier.Classes
                 searchFilter += " AND c.ContractKey IN (" + keys + ") ";
             }
 
-            string inactiveFilter = includeInactive ? "1=1" : "i.Inactive='N' AND c.Inactive='N'";
+            // Replace Machine: a machine replaced this month is still live -- it bills its final month.
+            string inactiveFilter = includeInactive ? "1=1" : ScpMachineReplace.LiveItemSql(db, "i", year, month) + " AND c.Inactive='N'";
             // A contract that shares another book's machines is billed in Inter-Billing, never here:
             // one contract, one place it is invoiced from.
-            if (HasInterBillLinks(db))
-                searchFilter += " AND NOT EXISTS (SELECT 1 FROM dbo.zSCP2_InterBillLink ibl " +
-                                "WHERE ibl.EntityType = 'CONTRACT' AND ibl.LocalKey = c.ContractKey AND ibl.LocalKey > 0 " +
-                                "  AND ibl.Status = 'LIVE' AND EXISTS (SELECT 1 FROM dbo.zSCP2_InterBillBook ibb " +
-                                "  WHERE ibb.RemoteBookId = ibl.SourceBookId AND ISNULL(ibb.Inactive,'N') = 'N')) ";
+            string interBill = InterBillExclusion(db);
+            searchFilter += interBill;
             string expiryFilter = includeExpired ? "" :
                 " AND (COALESCE(i.ServiceExpiryDate, c.ServiceExpiryDate) IS NULL " +
                 "OR COALESCE(i.ServiceExpiryDate, c.ServiceExpiryDate) >= DATEFROMPARTS(" + year + "," + month + ",1)) ";
 
             DataTable t = ScpBillingRows.Load(db, year, month, inactiveFilter, dayFilter, searchFilter, expiryFilter, out ladders);
+            // A Rental Consolidation is ONE invoice: its machines' rental rows come together whatever
+            // day each machine's own contract bills on, on the consolidation's own billing day.
+            TopUpConsolidations(db, t, year, month, inactiveFilter, expiryFilter + interBill, showAll ? 0 : target, keepOverdue);
 
             // Same order as the Meter Reading Integration screen: staged readings first, then the
             // prices a contract agreed for a merged line, then the flat meters fill themselves in.
@@ -410,6 +424,106 @@ namespace ServiceContractPhotocopier.Classes
             if (!t.Columns.Contains(COL_NEEDS)) t.Columns.Add(COL_NEEDS, typeof(bool));
             MarkPricesAndItems(db, t);
             return t;
+        }
+
+        /// <summary>
+        /// Rental Consolidation in the run list: a consolidation is one invoice, so its member machines'
+        /// rental (and waive) rows are loaded together -- the ones the day filter, the search or the
+        /// contract list left out are added -- and they are due on the consolidation's billing day when
+        /// it has one (a consolidation not due on this day is taken off the day's list), else on the
+        /// earliest of its machines' own days. <paramref name="targetDay"/> 0 = every day.
+        /// </summary>
+        public static void TopUpConsolidations(DBSetting db, DataTable t, int year, int month,
+            string inactiveFilter, string expiryFilter, int targetDay, bool keepOverdue)
+        {
+            if (db == null || t == null || !t.Columns.Contains(ScpRentalConsol.COL_KEY)) return;
+            Dictionary<long, int> days = new Dictionary<long, int>();
+            try
+            {
+                DataTable h = db.GetDataTable("SELECT ConsolKey, ISNULL(BillingDay,0) AS BillingDay FROM dbo.zSCP2_RentalConsol WHERE Active = 'Y'", false);
+                foreach (DataRow r in h.Rows) days[D64(r["ConsolKey"])] = Convert.ToInt32(r["BillingDay"]);
+            }
+            catch { return; }   // no consolidation tables: nothing to do
+            if (days.Count == 0) return;
+            int monthEnd = DateTime.DaysInMonth(year, month);
+
+            HashSet<long> want = new HashSet<long>();
+            foreach (DataRow r in t.Rows)
+            {
+                long ck = ScpRentalConsol.KeyOfRow(r);
+                if (ck > 0) want.Add(ck);
+            }
+            if (targetDay > 0)
+            {
+                // the consolidation's own day decides, not the day its machines were loaded on
+                foreach (KeyValuePair<long, int> kv in days)
+                {
+                    if (kv.Value <= 0) continue;
+                    int d = Math.Min(kv.Value, monthEnd);
+                    bool due = keepOverdue ? d <= targetDay : d == targetDay;
+                    if (due) want.Add(kv.Key);
+                    else want.Remove(kv.Key);
+                }
+                List<DataRow> notDue = new List<DataRow>();
+                foreach (DataRow r in t.Rows)
+                {
+                    long ck = ScpRentalConsol.KeyOfRow(r);
+                    if (ck > 0 && !want.Contains(ck) && !IsInvoiced(r)) notDue.Add(r);
+                }
+                foreach (DataRow r in notDue) t.Rows.Remove(r);
+            }
+            if (want.Count == 0) return;
+
+            // the members not on the list yet
+            List<string> items = new List<string>();
+            try
+            {
+                List<string> ks = new List<string>();
+                foreach (long k in want) ks.Add(k.ToString());
+                DataTable m = db.GetDataTable("SELECT ItemKey FROM dbo.zSCP2_RentalConsolItem WHERE ConsolKey IN (" +
+                                              string.Join(",", ks.ToArray()) + ")", false);
+                foreach (DataRow r in m.Rows) items.Add(D64(r["ItemKey"]).ToString());
+                // Replace Machine: a member's predecessor bills its last month's rental on the consolidation too
+                // (ScpRentalConsol.Annotate gives it the member's consolidation).
+                List<long> mk = new List<long>();
+                foreach (string s in items) mk.Add(long.Parse(s));
+                foreach (long old in ScpMachineReplace.PredecessorsOf(db, mk).Keys) items.Add(old.ToString());
+            }
+            catch { }
+            HashSet<long> meters = new HashSet<long>();
+            foreach (DataRow r in t.Rows) meters.Add(D64(r["ItemMeterKey"]));
+            if (items.Count > 0)
+            {
+                Dictionary<string, List<decimal[]>> ignored;
+                DataTable extra = ScpBillingRows.Load(db, year, month, inactiveFilter, "",
+                    " AND i.ItemKey IN (" + string.Join(",", items.ToArray()) + ") ", expiryFilter, out ignored);
+                foreach (DataRow r in extra.Rows)
+                {
+                    long ck = ScpRentalConsol.KeyOfRow(r);
+                    if (ck <= 0 || !want.Contains(ck) || meters.Contains(D64(r["ItemMeterKey"]))) continue;
+                    t.ImportRow(r);
+                    meters.Add(D64(r["ItemMeterKey"]));
+                }
+            }
+
+            // one due day per consolidation
+            Dictionary<long, int> dueOf = new Dictionary<long, int>();
+            foreach (DataRow r in t.Rows)
+            {
+                long ck = ScpRentalConsol.KeyOfRow(r);
+                if (ck <= 0 || !want.Contains(ck)) continue;
+                int own = r["DueDay"] == DBNull.Value ? 0 : Convert.ToInt32(r["DueDay"]);
+                int d;
+                if (days.TryGetValue(ck, out d) && d > 0) own = Math.Min(d, monthEnd);
+                int had;
+                if (!dueOf.TryGetValue(ck, out had) || (own > 0 && (had <= 0 || own < had))) dueOf[ck] = own;
+            }
+            foreach (DataRow r in t.Rows)
+            {
+                long ck = ScpRentalConsol.KeyOfRow(r);
+                int d;
+                if (ck > 0 && dueOf.TryGetValue(ck, out d) && d > 0) r["DueDay"] = d;
+            }
         }
 
         /// <summary>
@@ -697,6 +811,17 @@ namespace ServiceContractPhotocopier.Classes
             catch { return false; }
         }
 
+        /// <summary>The filter that keeps a contract billed in Inter-Billing off this list ("" when the
+        /// book has no inter-bill links): one contract, one place it is invoiced from.</summary>
+        public static string InterBillExclusion(DBSetting db)
+        {
+            if (!HasInterBillLinks(db)) return "";
+            return " AND NOT EXISTS (SELECT 1 FROM dbo.zSCP2_InterBillLink ibl " +
+                   "WHERE ibl.EntityType = 'CONTRACT' AND ibl.LocalKey = c.ContractKey AND ibl.LocalKey > 0 " +
+                   "  AND ibl.Status = 'LIVE' AND EXISTS (SELECT 1 FROM dbo.zSCP2_InterBillBook ibb " +
+                   "  WHERE ibb.RemoteBookId = ibl.SourceBookId AND ISNULL(ibb.Inactive,'N') = 'N')) ";
+        }
+
         private static bool HasInterBillLinks(DBSetting db)
         {
             try
@@ -767,6 +892,10 @@ namespace ServiceContractPhotocopier.Classes
         /// generator would promise one document and produce another.</summary>
         public static string JobKeyOf(DataRow r, string grpMode)
         {
+            // Rental Consolidation: a member machine's rental and waive go on the consolidation's
+            // invoice (ScpRentalConsol.Consolidate moves them there at the end of Build).
+            long consol = ScpRentalConsol.KeyOfRow(r);
+            if (consol > 0) return ScpRentalConsol.JobKey(consol);
             long contractKey = D64(r["ContractKey"]);
             long itemKey = D64(r["ItemKey"]);
             string mode;
@@ -799,6 +928,7 @@ namespace ServiceContractPhotocopier.Classes
         {
             if (it == null) return DateTime.Today;
             if (it.Rows.Count == 0 || it.Year <= 0 || it.Month <= 0) return it.Due == DateTime.MaxValue ? DateTime.Today : it.Due;
+            if (it.ConsolKey > 0) return ScpRentalConsol.DefaultDocDate(it.Rows, it.Year, it.Month);
             return ScpInvoiceJobs.DocDateFor(it.Rows[0], it.Year, it.Month, it.RentalSide);
         }
 
@@ -909,8 +1039,22 @@ namespace ServiceContractPhotocopier.Classes
                     it.DebtorCode = S(r["DebtorCode"]);
                     it.Customer = S(r["Customer"]);
                     it.RentalSide = key.EndsWith("_R");
-                    if (key.Contains("_I")) it.MachineNo = S(r["ServiceItemNo"]);
-                    if (key.Contains("_G")) it.BillGroup = key.Substring(key.IndexOf("_G") + 2).Replace("_R", "");
+                    if (ScpRentalConsol.IsJobKey(key))
+                    {
+                        // the consolidation's rental invoice: its code, its customer, its name
+                        it.ConsolKey = ScpRentalConsol.KeyOfJob(key);
+                        it.ConsolName = S(r[ScpRentalConsol.COL_NAME]);
+                        it.ContractNo = S(r[ScpRentalConsol.COL_CODE]);
+                        it.DebtorCode = S(r[ScpRentalConsol.COL_DEBTOR]);
+                        string dn = S(r[ScpRentalConsol.COL_DEBTORNAME]).Trim();
+                        it.Customer = it.DebtorCode + (dn.Length > 0 ? " - " + dn : "");
+                        it.RentalSide = true;
+                    }
+                    else
+                    {
+                        if (key.Contains("_I")) it.MachineNo = S(r["ServiceItemNo"]);
+                        if (key.Contains("_G")) it.BillGroup = key.Substring(key.IndexOf("_G") + 2).Replace("_R", "");
+                    }
                     it.Year = year;
                     it.Month = month;
                     byKey[key] = it;
@@ -922,6 +1066,7 @@ namespace ServiceContractPhotocopier.Classes
                     ? Convert.ToInt32(r["DueDay"]) : 0;
                 if (dueDay > it.DueDay) it.DueDay = dueDay;
                 it.Rows.Add(r);
+                it.Contracts.Add(D64(r["ContractKey"]));
             }
             foreach (InvoiceRunItem it in list) Refresh(it);
             // An invoice made only of contras has nothing to send and nothing that was sent.
@@ -1031,7 +1176,10 @@ namespace ServiceContractPhotocopier.Classes
             else it.Kind = "Meter";
 
             string detail = "";
-            if (it.MachineNo.Length > 0) detail = it.MachineNo;
+            if (it.ConsolKey > 0)
+                detail = it.ConsolName + " · " + it.Machines.Count + (it.Machines.Count == 1 ? " machine" : " machines") +
+                         " of " + it.Contracts.Count + (it.Contracts.Count == 1 ? " contract" : " contracts");
+            else if (it.MachineNo.Length > 0) detail = it.MachineNo;
             else if (it.BillGroup.Length > 0) detail = it.BillGroup;
             int lines = pending > 0 ? pending : invoiced;
             detail = (detail.Length > 0 ? detail + " · " : "") + lines + (lines == 1 ? " row" : " rows");

@@ -9,7 +9,7 @@
 ## Identity
 - **Guid:** `6A996121-169E-4D35-AEED-58CFBB1386B7`   <!-- DO NOT CHANGE -->
 - **Name:** Service Contract Photocopier
-- **Version:** 1.5.0.10
+- **Version:** 1.5.0.17
 - **MinimumAccountingVersion:** 2.0.2
 - **ScriptLanguage:** C#
 - **ProjectFileVersion:** 1.0
@@ -25,6 +25,38 @@
 ## Description
 - **Description:** This Plugin handles Service & Contract management for the Photocopier business in AutoCount.
 - **WhatsNew:** |
+    v1.5.0.17 (2026-11-26) — divide a meter's usage, waive copies with a reason, and the lump-sum rental keeps its price:
+    1. Meter Type has a new setting, Divide usage by, with a Rounding choice (round, round up, round down). A plotter that counts A4 sheets but is billed per A1 sheet is set to divide by 8: 5,423 counted sheets bill as 678 (5,423 / 8), and the free copies, tier prices, rebate and minimum all work on 678. The invoice prints "Meter Usage : 678 (5423/8)" under the readings, so the sum is on the page. Meter types without the setting bill exactly as before.
+    2. A contract whose rentals print as one lump-sum line (1 MTH at the machines' total) now saves that line at its amount. It was saved at 0.00, because AutoCount re-priced the line when its unit was set to MTH.
+    3. Waive meter usage: copies the technician reports as not billable (test prints after a part change) are recorded against the machine's meter the day they are reported -- Maintain Service Item > Readings & Waives > Add Waive: date, copies, reason (required). The next invoice takes every open waive dated on or before its reading date off the usage and prints "Waive Meter Usage : 20" between the readings and "Meter Charges Usage : 980". The reading and the usage stay what the meter counted. One more waive can be added at billing time (Meter Reading, right-click a meter). More waived than used: the usage is waived in full and the rest waits for the next bill. Deleting the invoice puts its waives back. A wrong waive is cancelled with a reason, never deleted. Adding or cancelling needs the new access right "Waive meter usage".
+    4. Typing a reading that differs from the PUMS reading now asks why. The reason is kept as the meter's remark, with the PUMS reading it replaced, who changed it and when. A manual reading with no PUMS reading needs no reason; a remark is optional.
+    5. Readings & Waives (the machine's meter history) shows readings and waive entries together, with who, when and why; Billing History and the Meter Listing show what each invoice waived, the reason and who, beside the usage and what was billed.
+
+    v1.5.0.16 (2026-11-25) — the right tax code on every charge line:
+    1. Meter invoices and correction credit notes now carry the line's tax code. A book whose SST option uses a default SST tax code, with that default left empty, used to clear the code on every line, so rentals were billed with no service tax. The plug-in now picks the code the way AutoCount does (the customer's Tax Exemption for the item, else the customer's tax code, else the item's) and fills only lines AutoCount left blank. Lines with no tax code set anywhere, such as black and colour copies, stay without tax.
+    2. Rental Group Price has two more invoice formats: 14, one invoice with rental and black/colour per machine; 15, rental on its own invoice as one lump sum, black/colour per machine.
+
+    v1.5.0.15 (2026-11-05) — checked against AutoCount 2.2.29.41 and 2.2.26.36:
+    1. On AutoCount 2.2.29.41 the small delete and remove buttons keep their icon. That build no longer has the old small delete icon, so the plug-in uses its replacement. On older builds nothing changes.
+
+    v1.5.0.14 (2026-11-05) — works when AutoCount changes its toolbar icons:
+    1. Maintain Service Contract and the other plug-in screens no longer fail with "Method not found" on an AutoCount build that has removed or renamed one of its toolbar icons. The button uses the nearest icon, or shows no icon, and the screen opens.
+
+    v1.5.0.13 (2026-11-04) — About shows whether the ATPApi service is running:
+    1. About / Check for Updates, ATPApi service: This PC shows the API's address on this PC (http://localhost:5007) and Internet its public address (https://atpwebhook.prismatechnology.com.my), where PUMS sends its stock requests. Under each, a light: green Healthy with the book it is logged in to, the response time and the time of the check; amber when it answers but is not logged in to AutoCount; red with the reason when it does not answer. Check Health checks both again; click an address to open its /api/ping in the browser.
+
+    v1.5.0.12 (2026-11-04) — Inter-Billing Setup shows whether the ATP API is reachable:
+    1. Inter-Billing Setup has a status bar at the bottom: a green light when the ATP API (https://atpwebhook.prismatechnology.com.my) answers and is logged in to AutoCount, amber when it answers but is not logged in, red when it does not answer - with the reason, the API version and the book it is on. It checks when the window opens and every minute; Check now checks at once.
+    2. About / Check for Updates says "none published yet" instead of an error when no plug-in update has been released.
+
+    v1.5.0.11 (2026-11-03) — billing modes, a lump-sum rental, hiding the readings, and the plug-in updates itself:
+    1. Meters & Pricing: Billing mode picks one of 13 ready-made invoice layouts - one invoice, a rental invoice and a meter invoice, or one invoice per machine; rentals and copies all on one line, one line per model or one line per machine. Advanced keeps the merge buttons for anything else.
+    2. Rental as one lump-sum line (Billing mode 12 and 13, or the tick in Advanced): every rental of an invoice prints as one line, Qty 1 MTH at their total - 300 + 300 + 450 prints 1 MTH @ 1,050.00.
+    3. Under each charge, print has a new tick, "the meter readings": untick it and the invoice prints only the charge - no Current / Previous Meter Reading, S/N, Meter FOC Qty or Usage lines. Qty, price and amount do not change, and the Billing Period still prints. The box now shows without opening Advanced.
+    4. Maintain Service Item is off the menu - a machine is kept from its contract - and double-clicking a machine on the contract no longer opens the Service Item screen.
+    5. The plug-in updates itself: AutoCount checks for a new release after log-in and every hour, installs it into the account book, and asks you to log out and log in again to use it. The other PCs on the same book only get the log-out message.
+    6. About / Check for Updates shows the plug-in version installed and the latest one, and Update installs the latest at once.
+
     v1.5.0.10 (2026-09-23) — the contract header, which copies a minimum counts, tier pricing two ways, rental in advance, and a tidier run:
     1. On a contract, the Address box is taller and the Description box shorter, so a four-line address reads without scrolling.
     2. Meters / Pricing, Minimum / waive: a minimum charge can count black only, colour only, or both, and black and colour can each have their own. Set it from the row it is for: the Black copies row's ... sets the black minimum, the Colour copies row's ... the colour minimum - black at least 200.00 and colour at least 100.00, each topped up on its own copies - and "black and colour" sets one minimum for the two, shown on both rows. The invoice line says which copies it measured (MINIMUM 200.00 black - copies 150.00 - short 50.00).

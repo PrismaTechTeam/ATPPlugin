@@ -56,15 +56,15 @@ namespace ServiceContractPhotocopier.ServiceContract.OperationForms
                 try { dpi = this.DeviceDpi; } catch { }
                 AutoCount.Images.IAutoCountImage img =
                     AutoCount.Images.ImageHelper.GetAutoCountImage(new System.Drawing.SizeF(dpi, dpi));
-                BtnSave.ImageOptions.Image = img.GetLargeImage_Save();
-                BtnAssign.ImageOptions.Image = img.GetLargeImage_New();
-                BtnRefresh.ImageOptions.Image = img.GetLargeImage_Refresh();
+                BtnSave.ImageOptions.Image = ServiceContractPhotocopier.Classes.ScpImage.Get(img, "GetLargeImage_Save");
+                BtnAssign.ImageOptions.Image = ServiceContractPhotocopier.Classes.ScpImage.Get(img, "GetLargeImage_New");
+                BtnRefresh.ImageOptions.Image = ServiceContractPhotocopier.Classes.ScpImage.Get(img, "GetLargeImage_Refresh");
                 try
                 {
                     System.Drawing.Image door = DevExpress.Images.ImageResourceCache.Default.GetImage("images/xaf/action_exit_32x32.png");
-                    BtnExit.ImageOptions.Image = door ?? img.GetLargeImage_Close();
+                    BtnExit.ImageOptions.Image = door ?? ServiceContractPhotocopier.Classes.ScpImage.Get(img, "GetLargeImage_Close");
                 }
-                catch { BtnExit.ImageOptions.Image = img.GetLargeImage_Close(); }
+                catch { BtnExit.ImageOptions.Image = ServiceContractPhotocopier.Classes.ScpImage.Get(img, "GetLargeImage_Close"); }
             }
             catch { }
         }

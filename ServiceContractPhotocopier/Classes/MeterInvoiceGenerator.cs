@@ -26,6 +26,11 @@ namespace ServiceContractPhotocopier.Classes
             // Backdated runs (billing May in July) must NOT stamp today: the invoice lands in the
             // right month series (MR2605.*) and next month's baseline query can find this billing.
             public DateTime? DocDate;
+            // Rental Consolidation: the consolidation this invoice is for (0 = an ordinary contract invoice).
+            // Its lines come from several contracts and customers; DebtorCode is the consolidation's.
+            public long ConsolKey;
+            public string ConsolCode = "";
+            public string ConsolName = "";
         }
 
         public class Progress { public int Total; public int Done; public int Failed; public string CurrentLabel; }
@@ -288,7 +293,15 @@ namespace ServiceContractPhotocopier.Classes
                             ScpMeterReadingLog.Append(cn, tx, ln.ItemMeterKey, _periodYear, _periodMonth,
                                 ln.Current, ln.AuditDate ?? transDate, ScpMeterReadingLog.SOURCE_INVOICE, docNo ?? "",
                                 ln.Last, ln.Usage, ln.Rate, ln.MinCharges, ln.Foc, ln.RebatePct, ln.Charge,
-                                ln.StrategyCode, ln.StrategyNote);
+                                ln.StrategyCode, ln.StrategyNote,
+                                // 1.5.0.17: what was waived and why, what was billed, the remark, who.
+                                ln.IsFlat ? (decimal?)null : ln.WaivedQty, ln.WaivedQty > 0m ? ln.WaiveReason : null,
+                                ln.EntryRemark, ln.IsFlat ? (decimal?)null : ln.BillCopies,
+                                ln.WaivedQty > 0m ? ln.WaiveBy : ln.EditedBy);
+                            // ...and the waive entries it took are now this invoice's.
+                            if (!ln.IsFlat && ln.WaivedQty > 0m)
+                                ScpMeterWaive.LinkToInvoice(cn, tx, ln.ItemMeterKey, ln.WaivedQty,
+                                    invoiceDocKey, docNo ?? "", _periodYear, _periodMonth);
                         }
 
                         // Contract snapshot: freeze the deal (strategy rules + billing flags) as it was
@@ -411,7 +424,14 @@ namespace ServiceContractPhotocopier.Classes
                                 ln.Current, ln.AuditDate ?? ncDate,
                                 ln.WaivedRental ? "RENTAL-WAIVED" : (freeRental ? "RENTAL-FREE" : "NO-CHARGE"), stampNo,
                                 ln.Last, ln.Usage, ln.Rate, ln.MinCharges, ln.Foc, ln.RebatePct, 0m,
-                                ln.StrategyCode, ln.StrategyNote);
+                                ln.StrategyCode, ln.StrategyNote,
+                                ln.IsFlat ? (decimal?)null : ln.WaivedQty, ln.WaivedQty > 0m ? ln.WaiveReason : null,
+                                ln.EntryRemark, ln.IsFlat ? (decimal?)null : ln.BillCopies,
+                                ln.WaivedQty > 0m ? ln.WaiveBy : ln.EditedBy);
+                            // 1.5.0.17: a line the waive took to nothing still used its waive entries.
+                            if (!ln.IsFlat && ln.WaivedQty > 0m)
+                                ScpMeterWaive.LinkToInvoice(cn, tx, ln.ItemMeterKey, ln.WaivedQty,
+                                    null, stampNo, _periodYear, _periodMonth);
                         }
                         tx.Commit();
                     }

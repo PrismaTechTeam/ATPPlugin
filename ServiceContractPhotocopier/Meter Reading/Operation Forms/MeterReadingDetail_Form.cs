@@ -209,6 +209,17 @@ namespace ServiceContractPhotocopier.MeterReading.OperationForms
             SetNum("LastReading", "Last Reading", 95, "n0");
             SetNum("CurrentReading", "Manual Reading", 130, "n0");
             SetNum("MeterUsage", "Meter Usage", 90, "n0");
+            // 1.5.0.17: the waive entries due by this reading (read-only -- they are dated entries,
+            // added from the machine's Readings & Waives window or the billing screen's row menu) and
+            // the remark: the reason, required when a typed Manual Reading replaces the API reading.
+            SetNum("WaiveQty", "Waive Qty", 75, "n0");
+            SetCol("WaiveReason", "Waive Reason", 160);
+            SetCol("EntryRemark", "Remark / Override Reason", 180);
+            GridColumn rmc = this.GridViewDetail.Columns["EntryRemark"];
+            if (rmc != null) { rmc.OptionsColumn.AllowEdit = true; rmc.OptionsColumn.ReadOnly = false; }
+            foreach (string hf in new string[] { "PumsReading", "IsInvoiced", "UsageDivisor", "UsageDivisorRounding" })
+                if (this.GridViewDetail.Columns[hf] != null) this.GridViewDetail.Columns[hf].Visible = false;
+            this.GridViewDetail.ShowingEditor += new System.ComponentModel.CancelEventHandler(Detail_ShowingEditor);
             SetNum("TotalCharges", "Total Charges", 90, "n2");
             SetNum("FetchedReading", "API Reading", 95, "n0");
             SetCol("Source", "Source", 70);
@@ -400,6 +411,8 @@ namespace ServiceContractPhotocopier.MeterReading.OperationForms
             ln.IsFlat = d.Table.Columns.Contains("IsFlat") && d["IsFlat"] != DBNull.Value && Convert.ToBoolean(d["IsFlat"]);
             ln.TierIncremental = d.Table.Columns.Contains("TierIncremental") && d["TierIncremental"] != DBNull.Value
                                  && Convert.ToBoolean(d["TierIncremental"]);
+            ServiceContractPhotocopier.Classes.ScpInvoiceBuilder.ReadDivisor(ln, d);   // 1.5.0.17
+            ServiceContractPhotocopier.Classes.ScpInvoiceBuilder.ReadWaive(ln, d);     // 1.5.0.17: the waive bills live too
             ServiceContractPhotocopier.Classes.ScpInvoiceBuilder.ComputeCharge(ln, _ladders);
             // Same UseMin override the generate loop applies (meter flagged "always bill the minimum").
             bool useMin = d["UseMin"] != DBNull.Value && Convert.ToBoolean(d["UseMin"]);
@@ -414,8 +427,53 @@ namespace ServiceContractPhotocopier.MeterReading.OperationForms
         {
             this.GridViewDetail.CloseEditor();
             this.GridViewDetail.UpdateCurrentRow();
+            // 1.5.0.17: nothing leaves this dialog that the billing could not explain.
+            string problem = ValidateNotes();
+            if (problem.Length > 0)
+            {
+                GenerateRequested = false;
+                XtraMessageBox.Show(problem, "Meter Reading", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
             this.DialogResult = DialogResult.OK;
             this.Close();
+        }
+
+        /// <summary>Waive and remark cells are for a read meter with a reading, in a period not yet
+        /// invoiced.</summary>
+        private void Detail_ShowingEditor(object sender, System.ComponentModel.CancelEventArgs e)
+        {
+            GridColumn c = this.GridViewDetail.FocusedColumn;
+            if (c == null) return;
+            if (c.FieldName == "WaiveQty" || c.FieldName == "WaiveReason") { e.Cancel = true; return; }
+            if (c.FieldName != "EntryRemark") return;
+            DataRow d = this.GridViewDetail.GetDataRow(this.GridViewDetail.FocusedRowHandle);
+            if (d == null) { e.Cancel = true; return; }
+            bool flat = d.Table.Columns.Contains("IsFlat") && d["IsFlat"] != DBNull.Value && Convert.ToBoolean(d["IsFlat"]);
+            bool invoiced = d.Table.Columns.Contains("IsInvoiced") && d["IsInvoiced"] != DBNull.Value && Convert.ToBoolean(d["IsInvoiced"]);
+            if (flat || invoiced) e.Cancel = true;
+        }
+
+        /// <summary>
+        /// 1.5.0.17: a typed Manual Reading that differs from the API (PUMS) reading, without ticking
+        /// "Use API Reading", needs a remark saying why. "" when everything is in order, else the
+        /// first problem, naming the meter.
+        /// </summary>
+        private string ValidateNotes()
+        {
+            if (_dt == null || !_dt.Columns.Contains("WaiveQty")) return "";
+            foreach (DataRow d in _dt.Rows)
+            {
+                string who = Convert.ToString(d["ServiceItemNo"]) + " " + Convert.ToString(d["Role"]);
+                bool accept = d["AcceptFetched"] != DBNull.Value && Convert.ToBoolean(d["AcceptFetched"]);
+                decimal fv = DV(d["FetchedReading"]), cv = DV(d["CurrentReading"]);
+                decimal pums = fv > 0m ? fv : (d.Table.Columns.Contains("PumsReading") ? DV(d["PumsReading"]) : 0m);
+                if (!accept && cv > 0m && pums > 0m && cv != pums
+                    && Convert.ToString(d["EntryRemark"]).Trim().Length == 0)
+                    return who + ": the Manual Reading " + cv.ToString("n0") + " replaces the API reading " +
+                           pums.ToString("n0") + " -- type the reason in Remark / Override Reason.";
+            }
+            return "";
         }
 
         private void BtnCancel_Click(object sender, EventArgs e)

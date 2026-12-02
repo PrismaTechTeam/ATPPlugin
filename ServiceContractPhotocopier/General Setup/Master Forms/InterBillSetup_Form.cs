@@ -59,11 +59,11 @@ namespace ServiceContractPhotocopier.GeneralSetup.MasterForms
                 try { dpi = this.DeviceDpi; } catch { }
                 AutoCount.Images.IAutoCountImage img =
                     AutoCount.Images.ImageHelper.GetAutoCountImage(new System.Drawing.SizeF(dpi, dpi));
-                this.BtnNew.ImageOptions.Image = img.GetLargeImage_New();
-                this.BtnSave.ImageOptions.Image = img.GetLargeImage_Save();
-                this.BtnDelete.ImageOptions.Image = img.GetLargeImage_Delete();
-                this.BtnRefresh.ImageOptions.Image = img.GetLargeImage_Refresh();
-                this.BtnExit.ImageOptions.Image = img.GetLargeImage_Close();
+                this.BtnNew.ImageOptions.Image = ServiceContractPhotocopier.Classes.ScpImage.Get(img, "GetLargeImage_New");
+                this.BtnSave.ImageOptions.Image = ServiceContractPhotocopier.Classes.ScpImage.Get(img, "GetLargeImage_Save");
+                this.BtnDelete.ImageOptions.Image = ServiceContractPhotocopier.Classes.ScpImage.Get(img, "GetLargeImage_Delete");
+                this.BtnRefresh.ImageOptions.Image = ServiceContractPhotocopier.Classes.ScpImage.Get(img, "GetLargeImage_Refresh");
+                this.BtnExit.ImageOptions.Image = ServiceContractPhotocopier.Classes.ScpImage.Get(img, "GetLargeImage_Close");
             }
             catch { }
         }
@@ -78,6 +78,7 @@ namespace ServiceContractPhotocopier.GeneralSetup.MasterForms
 
             if (_dbSetting == null) return;
 
+            StartApiLight();
             ShowThisBook();
             GridView.FocusedRowChanged +=
                 new DevExpress.XtraGrid.Views.Base.FocusedRowChangedEventHandler(OnFocusedRowChanged);
@@ -91,6 +92,91 @@ namespace ServiceContractPhotocopier.GeneralSetup.MasterForms
             ChkInactive.CheckedChanged += new EventHandler(OnFieldEdited);
             ChkIsHq.CheckedChanged += new EventHandler(OnFieldEdited);
             LoadGrid(0);
+        }
+
+        // ---- footer: is the ATP API reachable? ----------------------------------
+
+        private System.Windows.Forms.Timer _apiTimer;
+        private string _apiUrl = "";
+        private bool _apiBusy;
+
+        /// <summary>Pings the ATP API now and every minute while the window is open. Green = it
+        /// answers and is logged in to AutoCount; amber = it answers but is not logged in; red = no
+        /// answer.</summary>
+        private void StartApiLight()
+        {
+            try { _apiUrl = ServiceContractPhotocopier.Data.PumsConfig.Get(_dbSetting,
+                    ServiceContractPhotocopier.Data.PumsConfig.KEY_ATP_API_PUBLIC_URL,
+                    ServiceContractPhotocopier.Data.PumsConfig.DEFAULT_ATP_API_PUBLIC_URL); }
+            catch { _apiUrl = ""; }
+            if (string.IsNullOrWhiteSpace(_apiUrl)) _apiUrl = ServiceContractPhotocopier.Data.PumsConfig.DEFAULT_ATP_API_PUBLIC_URL;
+            _apiUrl = _apiUrl.Trim().TrimEnd('/');
+
+            BtnApiCheck.Click += new EventHandler(delegate { CheckApi(); });
+            _apiTimer = new System.Windows.Forms.Timer();
+            _apiTimer.Interval = 60000;
+            _apiTimer.Tick += new EventHandler(delegate { CheckApi(); });
+            _apiTimer.Start();
+            this.FormClosed += new System.Windows.Forms.FormClosedEventHandler(delegate
+            {
+                try { _apiTimer.Stop(); _apiTimer.Dispose(); } catch { }
+            });
+            CheckApi();
+        }
+
+        private void CheckApi()
+        {
+            if (_apiBusy) return;
+            _apiBusy = true;
+            SetApiLight(System.Drawing.Color.Gray, "ATP API  " + _apiUrl + "  -  checking...");
+            string url = _apiUrl + "/api/ping";
+            System.Threading.ThreadPool.QueueUserWorkItem(delegate
+            {
+                System.Drawing.Color color;
+                string text;
+                try
+                {
+                    try { System.Net.ServicePointManager.SecurityProtocol |= System.Net.SecurityProtocolType.Tls12; } catch { }
+                    System.Net.HttpWebRequest req = (System.Net.HttpWebRequest)System.Net.WebRequest.Create(url);
+                    req.Timeout = 8000;
+                    req.ReadWriteTimeout = 8000;
+                    string body;
+                    using (System.Net.WebResponse resp = req.GetResponse())
+                    using (System.IO.StreamReader rd = new System.IO.StreamReader(resp.GetResponseStream()))
+                        body = rd.ReadToEnd();
+                    Newtonsoft.Json.Linq.JObject j = Newtonsoft.Json.Linq.JObject.Parse(body);
+                    bool ok = j["ok"] != null && (bool)j["ok"];
+                    bool loggedIn = j["loggedIn"] != null && (bool)j["loggedIn"];
+                    string detail = "v" + (string)j["apiVersion"] + ", book " + (string)j["database"];
+                    if (ok && loggedIn)
+                    { color = System.Drawing.Color.ForestGreen; text = "ATP API  " + _apiUrl + "  -  connected (" + detail + ")"; }
+                    else
+                    { color = System.Drawing.Color.DarkOrange; text = "ATP API  " + _apiUrl + "  -  answers, but is not logged in to AutoCount (" + detail + ")"; }
+                }
+                catch (Exception ex)
+                {
+                    color = System.Drawing.Color.Firebrick;
+                    text = "ATP API  " + _apiUrl + "  -  NOT reachable: " + ex.Message;
+                }
+                text += "   (checked " + DateTime.Now.ToString("HH:mm") + ")";
+                try
+                {
+                    if (!IsDisposed)
+                        BeginInvoke(new System.Windows.Forms.MethodInvoker(delegate
+                        {
+                            SetApiLight(color, text);
+                            _apiBusy = false;
+                        }));
+                }
+                catch { _apiBusy = false; }
+            });
+        }
+
+        private void SetApiLight(System.Drawing.Color color, string text)
+        {
+            LblApiLight.Appearance.ForeColor = color;
+            LblApiStatus.Text = text;
+            LblApiStatus.Appearance.ForeColor = color == System.Drawing.Color.Gray ? System.Drawing.Color.DimGray : color;
         }
 
         /// <summary>Names this book to whoever is setting the other one up. Two books of one owner

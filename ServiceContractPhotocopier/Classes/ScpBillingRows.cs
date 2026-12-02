@@ -31,6 +31,8 @@ namespace ServiceContractPhotocopier.Classes
         public static void ReconcileDeletedInvoices(DBSetting db)
         {
             if (db == null) return;
+            // 1.5.0.17: waive entries of an invoice that no longer stands go back to open.
+            ScpMeterWaive.ReleaseDeletedInvoices(db);
             try
             {
                 // Audit BEFORE the delete: the billed readings about to be un-billed are appended to the
@@ -40,13 +42,16 @@ namespace ServiceContractPhotocopier.Classes
                 try { who = (AutoCount.Authentication.UserSession.CurrentUserSession.LoginUserID ?? "").Replace("'", "''"); }
                 catch { }
                 db.ExecuteNonQuery(
-                    "INSERT INTO dbo.zSCP2_MeterReadingLog (ItemMeterKey, PeriodYear, PeriodMonth, Reading, ReadingDate, Source, DocNo, CreatedBy, LastReading, [Usage], UnitPrice, MinCharges, FOCQty, RebatePct, Charge) " +
+                    "INSERT INTO dbo.zSCP2_MeterReadingLog (ItemMeterKey, PeriodYear, PeriodMonth, Reading, ReadingDate, Source, DocNo, CreatedBy, LastReading, [Usage], UnitPrice, MinCharges, FOCQty, RebatePct, Charge, " +
+                    " WaiveQty, WaiveReason, EntryRemark, BilledQty, EditedBy) " +
                     "SELECT t.ServiceItemMeterTypeKey, ISNULL(me.PeriodYear,0), ISNULL(me.PeriodMonth,0), " +
                     "t.MeterTransReading, t.MeterTransDate, 'INVOICE-DELETED', ISNULL(me.InvoicedDocNo,''), N'" + who + "', " +
-                    "orig.LastReading, orig.[Usage], orig.UnitPrice, orig.MinCharges, orig.FOCQty, orig.RebatePct, orig.Charge " +
+                    "orig.LastReading, orig.[Usage], orig.UnitPrice, orig.MinCharges, orig.FOCQty, orig.RebatePct, orig.Charge, " +
+                    "orig.WaiveQty, orig.WaiveReason, orig.EntryRemark, orig.BilledQty, orig.EditedBy " +
                     "FROM dbo.zSCP_MeterTrans t " +
                     "LEFT JOIN dbo.zSCP2_MeterEntry me ON me.InvoicedDocKey = t.SalesInvoiceDocKey AND me.ItemMeterKey = t.ServiceItemMeterTypeKey " +
-                    "OUTER APPLY (SELECT TOP 1 l.LastReading, l.[Usage], l.UnitPrice, l.MinCharges, l.FOCQty, l.RebatePct, l.Charge FROM dbo.zSCP2_MeterReadingLog l " +
+                    "OUTER APPLY (SELECT TOP 1 l.LastReading, l.[Usage], l.UnitPrice, l.MinCharges, l.FOCQty, l.RebatePct, l.Charge, " +
+                    "  l.WaiveQty, l.WaiveReason, l.EntryRemark, l.BilledQty, l.EditedBy FROM dbo.zSCP2_MeterReadingLog l " +
                     "  WHERE l.ItemMeterKey = t.ServiceItemMeterTypeKey AND l.Source = 'INVOICE' " +
                     "  AND l.DocNo = ISNULL(me.InvoicedDocNo,'') ORDER BY l.LogKey DESC) orig " +
                     "WHERE t.SalesInvoiceDocKey IS NOT NULL " +
@@ -116,6 +121,7 @@ namespace ServiceContractPhotocopier.Classes
         dt.Columns.Add("ShowModel", typeof(bool));    // name the model under the charge
         dt.Columns.Add("ShowSerial", typeof(bool));   // name the machines under it
         dt.Columns.Add("ShowUnits", typeof(bool));    // say how many machines the line covers
+        dt.Columns.Add("ShowReadings", typeof(bool)); // print the readings that make up the usage
         dt.Columns.Add("MergeGroupCodeMeter", typeof(string));
         dt.Columns.Add("Role", typeof(string));
         dt.Columns.Add("Shade", typeof(int));   // 0/1 per-item zebra shade (hidden)
@@ -141,6 +147,17 @@ namespace ServiceContractPhotocopier.Classes
         dt.Columns.Add("StrategyCode", typeof(string));    // contract's strategy in force (hidden; stamped at generate)
         dt.Columns.Add("RentSep", typeof(bool));           // contract flag: rental billed on its own invoice (hidden)
         dt.Columns.Add("TierIncremental", typeof(bool));   // ATP-3: the contract prices tiers band by band (hidden)
+        dt.Columns.Add("UsageDivisor", typeof(decimal));   // 1.5.0.17: meter type's "divide usage by N" (0 = none; hidden)
+        dt.Columns.Add("UsageDivisorRounding", typeof(string)); // R half up / U up / D down (hidden)
+        // 1.5.0.17: the period's waive + remark, from zSCP2_MeterEntry (PrefillFromStaging).
+        dt.Columns.Add("WaiveQty", typeof(decimal));        // open waive entries due by this reading (usage units)
+        dt.Columns.Add("WaiveReason", typeof(string));      // their reasons, "; "-joined
+        dt.Columns.Add("WaiveBy", typeof(string));          // who entered them
+        dt.Columns.Add("WaiveNote", typeof(string));        // "waive 50 > usage 32: 18 stays open for next month"
+        dt.Columns.Add("EntryRemark", typeof(string));      // remark / the reason a PUMS reading was replaced
+        dt.Columns.Add("PumsReading", typeof(decimal));     // the PUMS value kept when it was overridden (0 = none)
+        dt.Columns.Add("EditedBy", typeof(string));         // who set the waive / remark / override
+        dt.Columns.Add("EditedAt", typeof(DateTime));       // when
         dt.Columns.Add("PeriodByContract", typeof(bool));  // #16: invoice display dates follow the contract cycle (hidden)
         dt.Columns.Add("RentalBillingDay", typeof(int));   // rental-separate invoice's own day; 0 = follow meter date (hidden)
         /// <summary>The day of the month THIS row is due on -- not the contract's, the row's.
@@ -172,6 +189,12 @@ namespace ServiceContractPhotocopier.Classes
         dt.Columns.Add("EffStart", typeof(DateTime));      // effective service start (RENTAL-FREE-N month anchor; hidden)
         dt.Columns.Add("ContractStart", typeof(DateTime)); // CONTRACT service start (#16 period anchor - one period per invoice; hidden)
         dt.Columns.Add("InvoicedDocNo", typeof(string));   // non-empty = this meter+period is already invoiced (hidden)
+        // Replace Machine (27/11): this machine replaced another one (zSCP2_Item.ReplacesItemKey). Its rental carries
+        // on the old machine's count, so in advance its first bill is ONE month: the old machine paid the one before.
+        dt.Columns.Add("IsReplacement", typeof(bool));
+        // Rental Consolidation: the consolidation a member machine's RENTAL / WAIVE row bills on (0 = none),
+        // its name, and what the row's line says after "MONTHLY RENTAL (n/N)". Set by ScpRentalConsol.Annotate.
+        ScpRentalConsol.EnsureColumns(dt);   // key, name, line text, code, customer, billing day, position
         return dt;
         }
 
@@ -220,6 +243,7 @@ namespace ServiceContractPhotocopier.Classes
                 "CASE WHEN UPPER(ISNULL(c.ShowModelOnLine,'Y'))  = 'N' THEN 0 ELSE 1 END AS ShowModel, " +
                 "CASE WHEN UPPER(ISNULL(c.ShowSerialOnLine,'Y')) = 'N' THEN 0 ELSE 1 END AS ShowSerial, " +
                 "CASE WHEN UPPER(ISNULL(c.ShowUnitsOnLine,'Y'))  = 'N' THEN 0 ELSE 1 END AS ShowUnits, " +
+                "CASE WHEN UPPER(ISNULL(c.ShowReadingsOnLine,'Y')) = 'N' THEN 0 ELSE 1 END AS ShowReadings, " +
                 "ISNULL(c.RentalBillingDay,0) AS RentalBillingDay, " +
                 "ISNULL(c.FOCResetUnit,'M') AS FOCResetUnit, ISNULL(c.FOCResetN,0) AS FOCResetN, " +
                 "COALESCE(i.BillingDayOverride, c.BillingDay) AS EffBillingDay, " +
@@ -252,6 +276,8 @@ namespace ServiceContractPhotocopier.Classes
                 "     ELSE ISNULL(NULLIF(m.MeterMultiPriceCode,''), ISNULL(mt.MeterMultiPriceCode,'')) END AS MultiPriceCode, " +
                 "ISNULL(m.RebateQtyInPercent,0) AS RebatePct, ISNULL(m.InitialReading,0) AS InitReading, " +
                 "ISNULL(mt.IsFlatCharge,'N') AS IsFlatCharge, ISNULL(mt.IsRentalWaive,'N') AS IsRentalWaive, " +
+                // 1.5.0.17: the meter type's "divide usage by N" + its rounding (0 / 'R' = none).
+                "ISNULL(mt.UsageDivisor,0) AS UsageDivisor, ISNULL(mt.UsageDivisorRounding,'R') AS UsageDivisorRounding, " +
                 // WaiveScope says WHICH charges count (black / colour / both); CommitScope says
                 // WHOSE (this machine / its merge group / the whole contract).
                 "ISNULL(m.CommitScope,'S') AS CommitScope, " +
@@ -353,8 +379,27 @@ namespace ServiceContractPhotocopier.Classes
                                     string searchFilter, string expiryFilter, string rentalBasisOverride,
                                     out Dictionary<string, List<decimal[]>> ladders)
         {
-            DataTable src = Query(db, Sql(year, month, inactiveFilter, dayFilter,
+            return Load(db, year, month, inactiveFilter, dayFilter, searchFilter, expiryFilter,
+                        rentalBasisOverride, null, out ladders);
+        }
+
+        /// <summary>The same, with the rows changed in memory BEFORE anything is worked out from them
+        /// (which rental months are due, n/N, the flat charges). Only the Renew dialog does this: its
+        /// preview bills rental terms that are not saved yet, through this very path, so the line it
+        /// shows is the line the invoice will print (ScpContractRenewal.Preview).</summary>
+        public static DataTable Load(DBSetting db, int year, int month,
+                                    string inactiveFilter, string dayFilter,
+                                    string searchFilter, string expiryFilter, string rentalBasisOverride,
+                                    Action<DataTable> beforeBasis,
+                                    out Dictionary<string, List<decimal[]>> ladders)
+        {
+            // Replace Machine (27/11): whatever the caller's inactive filter, a replacing machine is not billed before
+            // the month after its replace date, and the machine it replaced not after the month of it.
+            string window = ScpMachineReplace.WindowSql(db, "i", year, month);
+            DataTable src = Query(db, Sql(year, month, "(" + inactiveFilter + ") AND " + window, dayFilter,
                                           searchFilter, expiryFilter), 180);
+            // ...and, in advance, a replacing machine whose predecessor's rental paid this month is not "late" (one month)
+            HashSet<long> replacements = ScpMachineReplace.ReplacementsPaidBefore(db, year, month);
             DataTable t = NewTable();
             ladders = ScpMultiPrice.LoadLadders(db);   // tiered pricing
             Dictionary<long, int> shadeByContract = new Dictionary<long, int>();
@@ -411,6 +456,7 @@ namespace ServiceContractPhotocopier.Classes
                 g["ShowModel"] = r["ShowModel"] == DBNull.Value || Convert.ToInt32(r["ShowModel"]) != 0;
                 g["ShowSerial"] = r["ShowSerial"] == DBNull.Value || Convert.ToInt32(r["ShowSerial"]) != 0;
                 g["ShowUnits"] = r["ShowUnits"] == DBNull.Value || Convert.ToInt32(r["ShowUnits"]) != 0;
+                g["ShowReadings"] = r["ShowReadings"] == DBNull.Value || Convert.ToInt32(r["ShowReadings"]) != 0;
             g["MergeGroupCodeMeter"] = S(r["MergeGroupCodeMeter"]);
                 g["Role"] = S(r["MeterRole"]);
                 g["EntrySource"] = "";
@@ -436,6 +482,10 @@ namespace ServiceContractPhotocopier.Classes
                 g["NewMoneyRules"] = S(r["UseNewLayout"]).Trim().ToUpperInvariant() == "Y"
                                   || S(r["BillingFormatCode"]).Length > 0;
                 g["IsFlat"] = S(r["IsFlatCharge"]) == "Y" || S(r["IsRentalWaive"]) == "Y";
+                g["UsageDivisor"] = Dec(r["UsageDivisor"]);
+                g["UsageDivisorRounding"] = S(r["UsageDivisorRounding"]);
+                g["WaiveQty"] = 0m; g["WaiveReason"] = ""; g["WaiveBy"] = ""; g["WaiveNote"] = "";
+                g["EntryRemark"] = ""; g["PumsReading"] = 0m; g["EditedBy"] = "";
                 g["WaiveFirstNMonths"] = r["WaiveFirstNMonths"] == DBNull.Value ? 0 : Convert.ToInt32(r["WaiveFirstNMonths"]);
                 g["WaiveTargetAmount"] = Dec(r["WaiveTargetAmount"]);
                 g["WaivePartialThreshold"] = Dec(r["WaivePartialThreshold"]);
@@ -481,9 +531,13 @@ namespace ServiceContractPhotocopier.Classes
                 g["PrevHandled"] = r["PrevHandled"] != DBNull.Value && Convert.ToInt32(r["PrevHandled"]) == 1;
                 if (r["EffExpiry"] != DBNull.Value) g["EffExpiry"] = Convert.ToDateTime(r["EffExpiry"]);
                 g["BilledNow"] = r["BilledNow"] != DBNull.Value && Convert.ToInt32(r["BilledNow"]) == 1;
+                g["IsReplacement"] = replacements.Contains(D64(r["ItemKey"]));
                 t.Rows.Add(g);
             }
+            if (beforeBasis != null) beforeBasis(t);
             ApplyRentalBasis(t, year, month);
+            // Which rental rows bill on a Rental Consolidation's invoice -- one answer for every screen.
+            ScpRentalConsol.Annotate(db, t);
             return t;
         }
 
@@ -541,6 +595,10 @@ namespace ServiceContractPhotocopier.Classes
                 // and never more than the two.
                 int due = 1;
                 bool billedBefore = r["LastRentalPeriod"] != DBNull.Value && Convert.ToInt32(r["LastRentalPeriod"]) > 0;
+                // Replace Machine: a machine that took another one's place did not join late when the machine it
+                // replaced paid this month (its last invoice, in advance): one month, never the two-month catch-up.
+                if (r.Table.Columns.Contains("IsReplacement") && r["IsReplacement"] != DBNull.Value && Convert.ToBoolean(r["IsReplacement"]))
+                    billedBefore = true;
                 bool prevHandled = r["PrevHandled"] != DBNull.Value && Convert.ToBoolean(r["PrevHandled"]);
                 if (!billedBefore && prevHandled && n >= 2) due = 2;
                 r["RentalFromN"] = n - due + 1;
@@ -600,8 +658,17 @@ namespace ServiceContractPhotocopier.Classes
                                             string rentalBasisOverride,
                                             out Dictionary<string, List<decimal[]>> ladders)
         {
+            return ForContract(db, contractKey, year, month, rentalBasisOverride, null, out ladders);
+        }
+
+        /// <summary>The same, with the loaded rows changed in memory before they are billed (see the
+        /// Load overload that takes <paramref name="beforeBasis"/>) -- the Renew dialog's preview.</summary>
+        public static DataTable ForContract(DBSetting db, long contractKey, int year, int month,
+                                            string rentalBasisOverride, Action<DataTable> beforeBasis,
+                                            out Dictionary<string, List<decimal[]>> ladders)
+        {
             DataTable t = Load(db, year, month, "1=1", "",
-                               " AND c.ContractKey = " + contractKey + " ", "", rentalBasisOverride, out ladders);
+                               " AND c.ContractKey = " + contractKey + " ", "", rentalBasisOverride, beforeBasis, out ladders);
             // Same order as the screen: the staged readings, then the flat charges that have
             // none, then the agreed prices. Any of them missing bills the wrong money.
             PrefillFromStaging(db, t, month, year, ladders);
@@ -746,10 +813,20 @@ namespace ServiceContractPhotocopier.Classes
             Dictionary<long, DataRow> byMeter = new Dictionary<long, DataRow>();
             string sql = "SELECT ItemMeterKey, CurrentReading, ReadingDate, Source, InvoicedDocNo, InvoicedAt, LockedAt, LastModified, " +
                          "ISNULL(ReadingDateEdited,'N') AS ReadingDateEdited, " +
+                         // 1.5.0.17: the period's remark + the PUMS value an override replaced.
+                         "ISNULL(EntryRemark,'') AS EntryRemark, ISNULL(PumsReading,0) AS PumsReading, " +
+                         "ISNULL(EditedBy,'') AS EditedBy, EditedAt, " +
                          "ISNULL(TrackingId,'') AS TrackingId " +
                          "FROM dbo.zSCP2_MeterEntry WHERE PeriodYear=" + year + " AND PeriodMonth=" + month;
             DataTable saved = Query(db, sql, 60);
             foreach (DataRow s in saved.Rows) byMeter[D64(s["ItemMeterKey"])] = s;
+            // 1.5.0.17: the meters' open waive entries -- due by the period end for now; a row whose
+            // reading is staged is set again below against that reading's own date.
+            Dictionary<long, List<ScpMeterWaive.Open>> waives = rows.Columns.Contains("WaiveQty")
+                ? ScpMeterWaive.LoadOpen(db) : null;
+            DateTime periodEnd = new DateTime(year, month, DateTime.DaysInMonth(year, month));
+            if (waives != null && waives.Count > 0)
+                foreach (DataRow r in rows.Rows) SetWaive(r, waives, periodEnd);
             if (byMeter.Count == 0) return;
 
             foreach (DataRow r in rows.Rows)
@@ -759,6 +836,15 @@ namespace ServiceContractPhotocopier.Classes
                 string src = S(s["Source"]).Trim().ToUpperInvariant();
                 r["CurrentReading"] = Dec(s["CurrentReading"]);
                 r["EntrySource"] = src;
+                if (r.Table.Columns.Contains("EntryRemark"))
+                {
+                    if (waives != null && waives.Count > 0)
+                        SetWaive(r, waives, s["ReadingDate"] != DBNull.Value ? Convert.ToDateTime(s["ReadingDate"]) : periodEnd);
+                    r["EntryRemark"] = S(s["EntryRemark"]);
+                    r["PumsReading"] = Dec(s["PumsReading"]);
+                    r["EditedBy"] = S(s["EditedBy"]);
+                    if (s["EditedAt"] != DBNull.Value) r["EditedAt"] = Convert.ToDateTime(s["EditedAt"]);
+                }
                 r["TrackingId"] = S(s["TrackingId"]).Trim();
                 if (s["ReadingDate"] != DBNull.Value) r["LastAuditDate"] = Convert.ToDateTime(s["ReadingDate"]);
                 // Typed by a person (feedback ATP-5), so a later fetch leaves it alone while the
@@ -911,6 +997,8 @@ namespace ServiceContractPhotocopier.Classes
             ln.Foc = Dec(r["FOCQty"]);
             ln.RebatePct = Dec(r["RebatePct"]);
             ln.MultiPriceCode = S(r["MultiPriceCode"]);
+            ServiceContractPhotocopier.Classes.ScpInvoiceBuilder.ReadDivisor(ln, r);   // 1.5.0.17
+            ServiceContractPhotocopier.Classes.ScpInvoiceBuilder.ReadWaive(ln, r);     // 1.5.0.17
             ln.FocResetCount = ServiceContractPhotocopier.Classes.ScpInvoiceJobs.FocResetCountFor(r, year, month);
             // As Generate sets it: it decides whether a rebate comes off as copies or off the amount,
             // and how the cents round. Left unset the list priced a 5% rebate on the old rule and
@@ -924,7 +1012,46 @@ namespace ServiceContractPhotocopier.Classes
             if (r["UseMin"] != DBNull.Value && Convert.ToBoolean(r["UseMin"])) ln.Charge = ln.MinCharges;
             r["MeterUsage"] = ln.Usage;
             r["TotalCharges"] = ln.Charge;
+            // 1.5.0.17: more waived than used -- the usage is waived in full and the rest stays open.
+            if (r.Table.Columns.Contains("WaiveNote"))
+                r["WaiveNote"] = ln.WaiveQty > ln.WaivedQty && ln.WaiveQty > 0m
+                    ? "Waive " + ln.WaiveQty.ToString("n0") + " > usage " + ln.Usage.ToString("n0") + ": " +
+                      (ln.WaiveQty - ln.WaivedQty).ToString("n0") + " stays open for the next billing"
+                    : "";
                 }
+
+        /// <summary>1.5.0.17: puts the meter's open waive entries due by <paramref name="cutoff"/> (the
+        /// reading's date) on the row. Entries dated later wait for the next billing.</summary>
+        private static void SetWaive(DataRow r, Dictionary<long, List<ScpMeterWaive.Open>> waives, DateTime cutoff)
+        {
+            List<ScpMeterWaive.Open> mine;
+            bool flat = r["IsFlat"] != DBNull.Value && Convert.ToBoolean(r["IsFlat"]);
+            if (flat || !waives.TryGetValue(D64(r["ItemMeterKey"]), out mine))
+            {
+                r["WaiveQty"] = 0m; r["WaiveReason"] = ""; r["WaiveBy"] = "";
+                return;
+            }
+            string reasons, by;
+            r["WaiveQty"] = ScpMeterWaive.Due(mine, cutoff, out reasons, out by);
+            r["WaiveReason"] = reasons;
+            r["WaiveBy"] = by;
+        }
+
+        /// <summary>1.5.0.17: the screens' refresh after a waive is added -- every row's open waive
+        /// entries, due by the row's reading date (else the period end). The caller recalculates.</summary>
+        public static void ApplyOpenWaives(DBSetting db, DataTable rows, int year, int month)
+        {
+            if (rows == null || !rows.Columns.Contains("WaiveQty")) return;
+            Dictionary<long, List<ScpMeterWaive.Open>> waives = ScpMeterWaive.LoadOpen(db);
+            DateTime periodEnd = new DateTime(year, month, DateTime.DaysInMonth(year, month));
+            foreach (DataRow r in rows.Rows)
+            {
+                if (r.RowState == DataRowState.Deleted) continue;
+                DateTime cutoff = r.Table.Columns.Contains("LastAuditDate") && r["LastAuditDate"] != DBNull.Value
+                    ? Convert.ToDateTime(r["LastAuditDate"]) : periodEnd;
+                SetWaive(r, waives, cutoff);
+            }
+        }
 
         /// <summary>Is this row a committed minimum rather than something that is read?</summary>
         public static bool IsCommitRow(DataRow r)

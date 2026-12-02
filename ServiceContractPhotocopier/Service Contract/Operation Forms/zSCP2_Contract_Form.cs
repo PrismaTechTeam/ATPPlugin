@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Data;
 using System.Data.SqlClient;
@@ -317,6 +317,8 @@ namespace ServiceContractPhotocopier.ServiceContract.OperationForms
             if (BtnItemDelete != null) BtnItemDelete.Enabled = true;
             if (BtnItemAttach != null) BtnItemAttach.Enabled = canAttach;
             if (BtnItemDetach != null) BtnItemDetach.Enabled = canAttach;
+            // Replace Machine: on a saved contract, with the REPLACE MACHINE right
+            if (BtnItemReplace != null) BtnItemReplace.Enabled = canAttach && ServiceContractPhotocopier.Classes.ScpMachineReplace.CanReplaceRight();
             DevExpress.XtraGrid.Columns.GridColumn col = GridViewItems.Columns.ColumnByFieldName("ServiceItemNo");
             if (col != null) col.OptionsColumn.AllowEdit = canAttach;   // inline attach only in edit mode
             // The bottom NEW row is the only place the attach dropdown opens; existing rows stay locked.
@@ -334,6 +336,7 @@ namespace ServiceContractPhotocopier.ServiceContract.OperationForms
                     : DevExpress.XtraBars.BarItemVisibility.Never;
             LblItemsHint.Text = "";
             LblItemsHint.Visible = false;
+            UpdateRenewButtons();
         }
 
         // Contract Start / Contract Expiry on the header (middle column, under Agent). New machines
@@ -676,11 +679,123 @@ namespace ServiceContractPhotocopier.ServiceContract.OperationForms
                     try { dpi = this.DeviceDpi; } catch { }
                     AutoCount.Images.IAutoCountImage img =
                         AutoCount.Images.ImageHelper.GetAutoCountImage(new System.Drawing.SizeF(dpi, dpi));
-                    _barGenSerial.ImageOptions.Image = img.GetLargeImage_Inquiry();
+                    _barGenSerial.ImageOptions.Image = ServiceContractPhotocopier.Classes.ScpImage.Get(img, "GetLargeImage_Inquiry");
                 }
                 catch { }
             }
             catch { }
+            AddRenewButtons();
+        }
+
+        // ═══════════ Renew the same contract (27/11) ═══════════
+        // "Renew..." appears when the contract has expired, or when one of its rental meters has run
+        // its N months (the migration's provisional expiry keeps some such contracts "not expired") --
+        // ScpContractRenewal.State decides, and the RENEW CONTRACT right is needed. "Renewal History"
+        // appears once the contract has been renewed. Both open ContractRenew_Form; every rule and the
+        // save are in ScpContractRenewal.
+        private DevExpress.XtraBars.BarButtonItem _barRenew;
+        private DevExpress.XtraBars.BarButtonItem _barRenewHistory;
+        private DevExpress.XtraBars.Ribbon.RibbonPageGroup _grpRenew;
+
+        private void AddRenewButtons()
+        {
+            try
+            {
+                _barRenew = new DevExpress.XtraBars.BarButtonItem();
+                _barRenew.Caption = "Renew...";
+                _barRenew.RibbonStyle = DevExpress.XtraBars.Ribbon.RibbonItemStyles.Large;
+                _barRenew.ItemClick += new DevExpress.XtraBars.ItemClickEventHandler(BarRenew_ItemClick);
+                _barRenewHistory = new DevExpress.XtraBars.BarButtonItem();
+                _barRenewHistory.Caption = "Renewal\r\nHistory";
+                _barRenewHistory.RibbonStyle = DevExpress.XtraBars.Ribbon.RibbonItemStyles.Large;
+                _barRenewHistory.ItemClick += new DevExpress.XtraBars.ItemClickEventHandler(BarRenewHistory_ItemClick);
+                RibbonCtl.Items.Add(_barRenew);
+                RibbonCtl.Items.Add(_barRenewHistory);
+                _grpRenew = new DevExpress.XtraBars.Ribbon.RibbonPageGroup();
+                _grpRenew.Name = "grpRenew";
+                _grpRenew.Text = "Renewal";
+                _grpRenew.ItemLinks.Add(_barRenew);
+                _grpRenew.ItemLinks.Add(_barRenewHistory);
+                int at = ribbonPageHome.Groups.IndexOf(grpBillingTools);
+                if (at >= 0) ribbonPageHome.Groups.Insert(at + 1, _grpRenew); else ribbonPageHome.Groups.Add(_grpRenew);
+                try
+                {
+                    DevExpress.Utils.Svg.SvgImage renew =
+                        DevExpress.Images.ImageResourceCache.Default.GetSvgImage("svgimages/actions/refresh.svg");
+                    if (renew != null) _barRenew.ImageOptions.SvgImage = renew;
+                    DevExpress.Utils.Svg.SvgImage hist =
+                        DevExpress.Images.ImageResourceCache.Default.GetSvgImage("svgimages/business%20objects/bo_audit_changehistory.svg");
+                    if (hist != null) _barRenewHistory.ImageOptions.SvgImage = hist;
+                }
+                catch { }   // icons are cosmetic
+            }
+            catch { }
+            UpdateRenewButtons();
+        }
+
+        /// <summary>Shows "Renew..." when the saved contract is due for renewal and the user has the right,
+        /// and "Renewal History" when it has been renewed before.</summary>
+        private void UpdateRenewButtons()
+        {
+            if (_barRenew == null || _barRenewHistory == null) return;
+            bool show = false, hist = false;
+            string why = "";
+            if (!_isNew && _contractKey > 0 && _db != null)
+            {
+                try
+                {
+                    ServiceContractPhotocopier.Classes.RenewalState st =
+                        ServiceContractPhotocopier.Classes.ScpContractRenewal.State(_db, _contractKey, DateTime.Today);
+                    show = st.CanRenew && ServiceContractPhotocopier.Classes.ScpContractRenewal.CanRenewRight();
+                    hist = st.HasHistory;
+                    why = st.Why;
+                }
+                catch { }
+            }
+            _barRenew.Visibility = show ? DevExpress.XtraBars.BarItemVisibility.Always : DevExpress.XtraBars.BarItemVisibility.Never;
+            _barRenew.Hint = show ? "Renew this contract with new rental terms: " + why : "";
+            _barRenewHistory.Visibility = hist ? DevExpress.XtraBars.BarItemVisibility.Always : DevExpress.XtraBars.BarItemVisibility.Never;
+            if (_grpRenew != null) _grpRenew.Visible = show || hist;
+        }
+
+        private void BarRenew_ItemClick(object sender, DevExpress.XtraBars.ItemClickEventArgs e)
+        {
+            if (_isNew || _contractKey <= 0) return;
+            if (_dirty)
+            {
+                XtraMessageBox.Show("Save your changes first -- the renewal works on the saved contract.", "Renew Contract");
+                return;
+            }
+            OpenRenewDialog(false);
+        }
+
+        private void BarRenewHistory_ItemClick(object sender, DevExpress.XtraBars.ItemClickEventArgs e)
+        {
+            if (_isNew || _contractKey <= 0) return;
+            OpenRenewDialog(true);
+        }
+
+        private void OpenRenewDialog(bool historyOnly)
+        {
+            bool renewed;
+            using (ContractRenew_Form f = new ContractRenew_Form(_db, _contractKey, historyOnly))
+            {
+                f.ShowDialog(this);
+                renewed = f.Renewed;
+            }
+            if (!renewed) return;
+            // the renewal changed the meters, the expiry (and maybe Inactive / Ref No): show what is saved,
+            // and tell whoever opened this screen that the contract changed (the list refreshes on OK)
+            _savedOk = true;
+            LoadContract();
+            RebuildItemsView();
+            LoadSpareParts();
+            LoadMoreHeader();
+            RefreshStrategyTab();
+            RefreshBillingHistoryTab();
+            RefreshChangeHistoryTab();
+            _dirty = false;
+            UpdateServiceItemButtons();
         }
 
         // ═══════════ APPLY-STRATEGY PUSH MODEL RETIRED (2026-07-25, user decision) ═══════════
@@ -1374,21 +1489,21 @@ namespace ServiceContractPhotocopier.ServiceContract.OperationForms
                 AutoCount.Images.IAutoCountImage img =
                     AutoCount.Images.ImageHelper.GetAutoCountImage(new System.Drawing.SizeF(dpi, dpi));
 
-                IconOnly(BtnSpInsert, img.GetSmallImage_Insert());
-                IconOnly(BtnSpRemove, img.GetSmallImage_Delete());
-                IconOnly(BtnSpUp, img.GetSmallImage_MoveUp());
-                IconOnly(BtnSpDown, img.GetSmallImage_MoveDown());
-                IconLeft(BtnItemAttach, img.GetSmallImage_Insert());
-                IconLeft(BtnItemDetach, img.GetSmallImage_Delete());
+                IconOnly(BtnSpInsert, ServiceContractPhotocopier.Classes.ScpImage.Get(img, "GetSmallImage_Insert"));
+                IconOnly(BtnSpRemove, ServiceContractPhotocopier.Classes.ScpImage.Get(img, "GetSmallImage_Delete"));
+                IconOnly(BtnSpUp, ServiceContractPhotocopier.Classes.ScpImage.Get(img, "GetSmallImage_MoveUp"));
+                IconOnly(BtnSpDown, ServiceContractPhotocopier.Classes.ScpImage.Get(img, "GetSmallImage_MoveDown"));
+                IconLeft(BtnItemAttach, ServiceContractPhotocopier.Classes.ScpImage.Get(img, "GetSmallImage_Insert"));
+                IconLeft(BtnItemDetach, ServiceContractPhotocopier.Classes.ScpImage.Get(img, "GetSmallImage_Delete"));
 
-                barCopyFrom.ImageOptions.Image = img.GetLargeImage_CopyFrom();
-                barCopyToNew.ImageOptions.Image = img.GetLargeImage_New();
-                barCopyWhole.ImageOptions.Image = img.GetSmallImage_CopyToClipboard();
-                barCopySelected.ImageOptions.Image = img.GetSmallImage_CopySelectedToClipboard();
-                barCopySpreadsheet.ImageOptions.Image = img.GetSmallImage_CopyAsSpreadsheet();   // #7: the missing icon
-                barPasteWhole.ImageOptions.Image = img.GetSmallImage_PasteToClipboard();
-                barPasteItems.ImageOptions.Image = img.GetSmallImage_PasteSelectedToClipoard();
-                barDemoFill.ImageOptions.Image = img.GetLargeImage_Refresh();
+                barCopyFrom.ImageOptions.Image = ServiceContractPhotocopier.Classes.ScpImage.Get(img, "GetLargeImage_CopyFrom");
+                barCopyToNew.ImageOptions.Image = ServiceContractPhotocopier.Classes.ScpImage.Get(img, "GetLargeImage_New");
+                barCopyWhole.ImageOptions.Image = ServiceContractPhotocopier.Classes.ScpImage.Get(img, "GetSmallImage_CopyToClipboard");
+                barCopySelected.ImageOptions.Image = ServiceContractPhotocopier.Classes.ScpImage.Get(img, "GetSmallImage_CopySelectedToClipboard");
+                barCopySpreadsheet.ImageOptions.Image = ServiceContractPhotocopier.Classes.ScpImage.Get(img, "GetSmallImage_CopyAsSpreadsheet");   // #7: the missing icon
+                barPasteWhole.ImageOptions.Image = ServiceContractPhotocopier.Classes.ScpImage.Get(img, "GetSmallImage_PasteToClipboard");
+                barPasteItems.ImageOptions.Image = ServiceContractPhotocopier.Classes.ScpImage.Get(img, "GetSmallImage_PasteSelectedToClipoard");
+                barDemoFill.ImageOptions.Image = ServiceContractPhotocopier.Classes.ScpImage.Get(img, "GetLargeImage_Refresh");
                 DevExpress.Utils.Svg.SvgImage calc =
                     DevExpress.Images.ImageResourceCache.Default.GetSvgImage("svgimages/icon%20builder/business_calculator.svg");
                 if (calc != null) barCalcTest.ImageOptions.SvgImage = calc;
@@ -1527,14 +1642,49 @@ namespace ServiceContractPhotocopier.ServiceContract.OperationForms
             return d != null && d.ItemKey > 0 && _machineDOs.TryGetValue(d.ItemKey, out m) ? m : null;
         }
 
+        // Replace Machine (27/11): which machines of this contract replaced / were replaced by another one.
+        // ItemKey -> (1 = replaced (old, grey), 2 = replaces (new, highlighted), 3 = both; the grid's words).
+        private readonly Dictionary<long, KeyValuePair<int, string>> _replaceInfo = new Dictionary<long, KeyValuePair<int, string>>();
+
+        private void LoadReplaceInfo()
+        {
+            _replaceInfo.Clear();
+            if (_contractKey <= 0 || _db == null) return;
+            try
+            {
+                foreach (ServiceContractPhotocopier.Classes.MachineReplaceLink l in
+                         ServiceContractPhotocopier.Classes.ScpMachineReplace.Links(_db, _contractKey))
+                {
+                    if (l.OldItemKey > 0) AddReplaceInfo(l.OldItemKey, 1, ServiceContractPhotocopier.Classes.ScpMachineReplace.OldText(l));
+                    if (l.NewItemKey > 0) AddReplaceInfo(l.NewItemKey, 2, ServiceContractPhotocopier.Classes.ScpMachineReplace.NewText(l));
+                }
+            }
+            catch { }   // the words are cosmetic; billing never reads them
+        }
+
+        private void AddReplaceInfo(long itemKey, int kind, string text)
+        {
+            KeyValuePair<int, string> had;
+            if (_replaceInfo.TryGetValue(itemKey, out had))
+                _replaceInfo[itemKey] = new KeyValuePair<int, string>(had.Key | kind, kind == 1 ? text + "; " + had.Value : had.Value + "; " + text);
+            else _replaceInfo[itemKey] = new KeyValuePair<int, string>(kind, text);
+        }
+
+        // Replace Machine: the machines this screen has seen (loaded or attached here). A machine of the contract that is
+        // not among them was added elsewhere since -- e.g. by a replacement -- and a save from this screen must not undo it.
+        private readonly HashSet<long> _knownItemKeys = new HashSet<long>();
+
         private void LoadItems()
         {
             _items.Clear();
             LoadMachineDOs();
+            LoadReplaceInfo();
             DataTable it = _db.GetDataTable(
                 "SELECT ItemKey FROM [dbo].[zSCP2_Item] WHERE ContractKey=" + _contractKey + " ORDER BY Pos, ItemKey", false);
             foreach (DataRow r in it.Rows)
                 _items.Add(LoadOneItem(_db, Convert.ToInt64(r["ItemKey"])));
+            _knownItemKeys.Clear();
+            foreach (ItemEditData d in _items) if (d.ItemKey > 0) _knownItemKeys.Add(d.ItemKey);
         }
 
         // Load a single service item (+ its meters + item codes) into an ItemEditData. Reused by the
@@ -1682,6 +1832,7 @@ namespace ServiceContractPhotocopier.ServiceContract.OperationForms
             foreach (ItemEditData ex2 in _items)
                 if (ex2.ItemKey == itemKey) { XtraMessageBox.Show("That item is already in this contract.", "Already added"); return; }
             _items.Add(LoadOneItem(_db, itemKey));
+            _knownItemKeys.Add(itemKey);
             _detachedThisSession.Remove(itemKey);
             _dirty = true;
             RebuildItemsView();
@@ -1754,6 +1905,11 @@ namespace ServiceContractPhotocopier.ServiceContract.OperationForms
             if (idx < 0 || idx >= _items.Count) return;
             string no = string.IsNullOrEmpty(_items[idx].ServiceItemNo) ? "this service item" : _items[idx].ServiceItemNo;
             string doWarn = DOWarning(_items[idx]);
+            // Replace Machine: say so when the machine is one of a replacement pair
+            string repWarn = ReplaceWords(_items[idx]);
+            if (repWarn.Length > 0)
+                doWarn = "This machine is part of a machine replacement (" + repWarn + "). Detaching it takes it out of the pair's " +
+                         "contract; the link stays on the machines.\r\n\r\n" + doWarn;
             if (XtraMessageBox.Show(doWarn + "Detach " + no + " from this contract?\r\n\r\n" +
                 "The service item itself is KEPT (it becomes contract-less, with all its meters and " +
                 "history) and can be attached to a contract again later.\r\n" +
@@ -1795,6 +1951,8 @@ namespace ServiceContractPhotocopier.ServiceContract.OperationForms
             _dtItemsView.Columns.Add("HasBK", typeof(bool));
             _dtItemsView.Columns.Add("HasCL", typeof(bool));
             _dtItemsView.Columns.Add("Expiry", typeof(DateTime));
+            _dtItemsView.Columns.Add("ReplaceInfo", typeof(string));   // "Replaced by CSSI x on dd/MM/yyyy" / "Replaces CSSI y"
+            _dtItemsView.Columns.Add("ReplaceKind", typeof(int));      // 0 none, 1 old (grey), 2 new (highlighted), 3 both
 
             int n = 0;
             foreach (ItemEditData d in _items)
@@ -1831,6 +1989,9 @@ namespace ServiceContractPhotocopier.ServiceContract.OperationForms
                 r["HasBK"] = zSCP2_Item_Form.FindMeterByRole(d.Meters, "BK") != null;
                 r["HasCL"] = zSCP2_Item_Form.FindMeterByRole(d.Meters, "CL") != null;
                 r["Expiry"] = (object)d.ServiceExpiryDate ?? DBNull.Value;
+                KeyValuePair<int, string> rep;
+                if (d.ItemKey > 0 && _replaceInfo.TryGetValue(d.ItemKey, out rep)) { r["ReplaceKind"] = rep.Key; r["ReplaceInfo"] = rep.Value; }
+                else { r["ReplaceKind"] = 0; r["ReplaceInfo"] = ""; }
                 _dtItemsView.Rows.Add(r);
             }
             GridItems.DataSource = _dtItemsView;
@@ -2951,6 +3112,17 @@ namespace ServiceContractPhotocopier.ServiceContract.OperationForms
                 return;
             }
 
+            // Replace Machine: a machine of a replacement pair is not deleted -- the old one is the history of the
+            // contract, and deleting the new one would leave the old one inactive with nobody in its place.
+            string repWords = ReplaceWords(d);
+            if (repWords.Length > 0)
+            {
+                XtraMessageBox.Show(no + " is part of a machine replacement (" + repWords + ").\r\n\r\n" +
+                    "It cannot be deleted: the replaced machine keeps the contract's history, and the machine that replaced it " +
+                    "carries on its rental.", "Delete Service Item", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+
             // Confirm #1: the SUPER warning -- led by the DO the machine is on, when it is on one.
             if (XtraMessageBox.Show(
                 DOWarning(d) +
@@ -3010,8 +3182,7 @@ namespace ServiceContractPhotocopier.ServiceContract.OperationForms
 
         private void GridViewItems_DoubleClick(object sender, EventArgs e)
         {
-            // With inline editing on, double-click on an editable cell should edit the CELL, not open
-            // the dialog. The full editor still opens from the No / Service Item No cells or Edit button.
+            // Double-click only edits the cell, or opens the DO from the DO column.
             DevExpress.XtraGrid.Views.Grid.ViewInfo.GridHitInfo hit =
                 GridViewItems.CalcHitInfo(GridItems.PointToClient(System.Windows.Forms.Cursor.Position));
 
@@ -3024,9 +3195,7 @@ namespace ServiceContractPhotocopier.ServiceContract.OperationForms
                 return;
             }
 
-            if (hit.InRowCell && hit.Column != null &&
-                hit.Column.OptionsColumn.AllowEdit && hit.Column.FieldName != "ServiceItemNo") return;
-            BtnEditItem_Click(null, null);
+            // Double-click no longer opens the Service Item editor (user, 21/10); the Edit button still does.
         }
 
         /// <summary>Opens the delivery order named in one machine's DO cell.</summary>
@@ -3105,6 +3274,12 @@ namespace ServiceContractPhotocopier.ServiceContract.OperationForms
         {
             if (GridViewItems.FocusedColumn == null) return;
             int rh = GridViewItems.FocusedRowHandle;
+            // Replace Machine: the replaced (old) machine is history -- it is not edited in the grid
+            if (rh >= 0)
+            {
+                object rk = GridViewItems.GetRowCellValue(rh, "ReplaceKind");
+                if (rk != null && rk != DBNull.Value && (Convert.ToInt32(rk) & 1) == 1) { e.Cancel = true; return; }
+            }
             if (GridViewItems.FocusedColumn.FieldName != "ServiceItemNo")
             {
                 if (rh == DevExpress.XtraGrid.GridControl.NewItemRowHandle) e.Cancel = true;
@@ -3330,6 +3505,17 @@ namespace ServiceContractPhotocopier.ServiceContract.OperationForms
             GridViewItems.RowCellStyle +=
                 new DevExpress.XtraGrid.Views.Grid.RowCellStyleEventHandler(GridViewItems_DOCellStyle);
 
+            // Replace Machine (27/11): the pair reads as a pair -- the replaced machine greyed out ("Replaced by CSSI x
+            // on dd/MM/yyyy"), the one that replaced it right below in another colour ("Replaces CSSI y").
+            DevExpress.XtraGrid.Columns.GridColumn colRep = GridViewItems.Columns.AddVisible("ReplaceInfo");
+            colRep.Caption = "Replaced / Replaces";
+            colRep.Width = 230;
+            colRep.OptionsColumn.AllowEdit = false;
+            colRep.OptionsColumn.ReadOnly = true;
+            colRep.ToolTip = "Replace Machine: the old machine stays in the contract, inactive from the replace date, with its readings, " +
+                "invoices and Billing History. The new one bills from the month after.";
+            GridViewItems.RowStyle += new DevExpress.XtraGrid.Views.Grid.RowStyleEventHandler(GridViewItems_ReplaceRowStyle);
+
             // "Line label" is not here any more. It is the word PRINTED beside the charge, so it
             // belongs with the rest of what prints -- Meters & Pricing, next to the bill group and
             // the merge groups. Editing it in two screens was the same fault "Own invoice" had.
@@ -3448,6 +3634,99 @@ namespace ServiceContractPhotocopier.ServiceContract.OperationForms
             if (e.ListSourceRowIndex < 0 || _dtItemsView == null || e.ListSourceRowIndex >= _dtItemsView.Rows.Count) return;
             if (e.Value == null || e.Value == DBNull.Value || Convert.ToString(e.Value).Trim().Length == 0)
                 e.DisplayText = "No DO yet";
+        }
+
+        private static readonly System.Drawing.Color _replacedBack = System.Drawing.Color.FromArgb(230, 230, 230);
+        private static readonly System.Drawing.Color _replacedFore = System.Drawing.Color.FromArgb(120, 120, 120);
+        private static readonly System.Drawing.Color _replacesBack = System.Drawing.Color.FromArgb(225, 240, 255);
+        private static readonly System.Drawing.Color _replacesFore = System.Drawing.Color.FromArgb(13, 71, 161);
+
+        /// <summary>Replace Machine: the replaced machine grey, the machine that replaced it light blue.</summary>
+        private void GridViewItems_ReplaceRowStyle(object sender, DevExpress.XtraGrid.Views.Grid.RowStyleEventArgs e)
+        {
+            if (e.RowHandle < 0) return;
+            object v = GridViewItems.GetRowCellValue(e.RowHandle, "ReplaceKind");
+            int kind = v == null || v == DBNull.Value ? 0 : Convert.ToInt32(v);
+            if (kind == 0) return;
+            bool old = (kind & 1) == 1;
+            e.Appearance.BackColor = old ? _replacedBack : _replacesBack;
+            e.Appearance.ForeColor = old ? _replacedFore : _replacesFore;
+            e.Appearance.Options.UseBackColor = true;
+            e.Appearance.Options.UseForeColor = true;
+        }
+
+        /// <summary>The replace words of a machine in the grid ("" = none) -- for the warnings below.</summary>
+        private string ReplaceWords(ItemEditData d)
+        {
+            KeyValuePair<int, string> rep;
+            return d != null && d.ItemKey > 0 && _replaceInfo.TryGetValue(d.ItemKey, out rep) ? rep.Value : "";
+        }
+
+        /// <summary>
+        /// Replace Machine (27/11): the selected machine is replaced by another one -- a new CSSI, or a machine that has
+        /// no contract. The old one stays in the contract (inactive from the replace date, with its history), the new
+        /// one goes right below it with the old one's terms. Works on the SAVED contract; every rule and the save are
+        /// in ScpMachineReplace (ReplaceMachine_Form shows them). Needs the REPLACE MACHINE right.
+        /// </summary>
+        private void BtnItemReplace_Click(object sender, EventArgs e)
+        {
+            if (_isNew || _contractKey <= 0)
+            {
+                XtraMessageBox.Show("Save the contract first -- a machine is replaced on the saved contract.", "Replace Machine");
+                return;
+            }
+            if (_dirty)
+            {
+                XtraMessageBox.Show("Save your changes first -- the replacement works on the saved contract.", "Replace Machine");
+                return;
+            }
+            if (!ServiceContractPhotocopier.Classes.ScpMachineReplace.CanReplaceRight())
+            {
+                XtraMessageBox.Show("You do not have the REPLACE MACHINE right.", "Replace Machine");
+                return;
+            }
+            int rh = GridViewItems.FocusedRowHandle;
+            if (rh < 0)
+            {
+                XtraMessageBox.Show("Pick the machine to replace in the grid first.", "Replace Machine");
+                return;
+            }
+            int idx = Convert.ToInt32(GridViewItems.GetRowCellValue(rh, "No")) - 1;
+            if (idx < 0 || idx >= _items.Count) return;
+            ItemEditData d = _items[idx];
+            if (d.ItemKey <= 0) { XtraMessageBox.Show("Save the new machine first.", "Replace Machine"); return; }
+            if (d.Inactive)
+            {
+                string w = ReplaceWords(d);
+                XtraMessageBox.Show((string.IsNullOrEmpty(d.ServiceItemNo) ? "This machine" : d.ServiceItemNo) + " is inactive" +
+                    (w.Length > 0 ? " (" + w + ")" : "") + " -- only an active machine can be replaced.", "Replace Machine");
+                return;
+            }
+            bool replaced;
+            string newNo;
+            using (ReplaceMachine_Form f = new ReplaceMachine_Form(_db, _contractKey, d.ItemKey))
+            {
+                f.ShowDialog(this);
+                replaced = f.Replaced;
+                newNo = f.NewServiceItemNo;
+            }
+            if (!replaced) return;
+            // the replacement changed the machines, the meters and maybe the consolidation: show what is saved, and
+            // tell whoever opened this screen that the contract changed (the list refreshes on OK)
+            _savedOk = true;
+            LoadContract();
+            RebuildItemsView();
+            LoadSpareParts();
+            LoadMoreHeader();
+            RefreshStrategyTab();
+            RefreshBillingHistoryTab();
+            RefreshChangeHistoryTab();
+            _dirty = false;
+            UpdateServiceItemButtons();
+            UpdateRenewButtons();
+            for (int i = 0; i < GridViewItems.RowCount; i++)
+                if (string.Equals(Convert.ToString(GridViewItems.GetRowCellValue(i, "ServiceItemNo")), newNo, StringComparison.OrdinalIgnoreCase))
+                { GridViewItems.FocusedRowHandle = i; break; }
         }
 
         private void GridViewItems_DOCellStyle(object sender, DevExpress.XtraGrid.Views.Grid.RowCellStyleEventArgs e)
@@ -5744,6 +6023,15 @@ namespace ServiceContractPhotocopier.ServiceContract.OperationForms
                         System.Collections.Generic.Dictionary<string, string> auditBefore =
                             _isNew ? null : ServiceContractPhotocopier.Classes.ScpContractAudit.Snapshot(conn, tx, _contractKey);
 
+                        // Replace Machine: a replacement made since this screen loaded (here or elsewhere) is not undone by
+                        // this save -- the new machine is not detached, the replaced one not made active again.
+                        if (!_isNew)
+                        {
+                            System.Collections.Generic.Dictionary<long, bool> activeNow = new System.Collections.Generic.Dictionary<long, bool>();
+                            foreach (ItemEditData d in _items) if (d.ItemKey > 0) activeNow[d.ItemKey] = !d.Inactive;
+                            string repConflict = ServiceContractPhotocopier.Classes.ScpMachineReplace.SaveConflict(conn, tx, _contractKey, _knownItemKeys, activeNow);
+                            if (repConflict.Length > 0) throw new InvalidOperationException(repConflict);
+                        }
                         if (_isNew) InsertContract(conn, tx, debtor);
                         else UpdateContract(conn, tx, debtor);
 
@@ -5895,9 +6183,9 @@ namespace ServiceContractPhotocopier.ServiceContract.OperationForms
                 "INSERT INTO [dbo].[zSCP2_Contract] " +
                 "(ContractNo, ContractTypeCode, DebtorCode, ContractDate, ServiceStartDate, ServiceExpiryDate, " +
                 " ContractValue, BillingDay, BillOnMonthEnd, BillingMode, Address1, Attention, Phone, TermCode, AreaCode, StaffCode, " +
-                " ReferenceNo, Description, Remark1, Remark2, Note, DeptNo, ProjNo, StrategyCode, RentalSeparateInvoice, RentalBillingDay, InvoiceReportName, GenerateSOA, SOAReportName, GenerateMeterListing, MeterListingReportName, EmailTemplateKey, PeriodFollowContract, RentalBasis, FOCResetUnit, FOCResetN, BillingFormatCode, RentalLineMode, MeterLineMode, UseNewLayout, ShowModelOnLine, ShowSerialOnLine, ShowUnitsOnLine, Inactive, InactiveDate, InactiveReason, Created, LastModified, CreatedBy, ModifiedBy) " +
+                " ReferenceNo, Description, Remark1, Remark2, Note, DeptNo, ProjNo, StrategyCode, RentalSeparateInvoice, RentalBillingDay, InvoiceReportName, GenerateSOA, SOAReportName, GenerateMeterListing, MeterListingReportName, EmailTemplateKey, PeriodFollowContract, RentalBasis, FOCResetUnit, FOCResetN, BillingFormatCode, RentalLineMode, MeterLineMode, UseNewLayout, ShowModelOnLine, ShowSerialOnLine, ShowUnitsOnLine, ShowReadingsOnLine, RentalLumpSum, Inactive, InactiveDate, InactiveReason, Created, LastModified, CreatedBy, ModifiedBy) " +
                 "VALUES (@no,@type,@debtor,@cdate,@sdate,@edate,@val,@bday,@monthend,@bmode,@addr,@attn,@phone,@term,@area,@staff," +
-                "@refno,@desc,@r1,@r2,@note,@dept,@proj,@strategy,@rentsep,@rentday,@invrpt,@gensoa,@soarpt,@genlist,@listrpt,@emailtpl,@pmode,@rentalbasis,@focresetunit,@focresetn,@fmtcode,@rlmode,@mlmode,@newlayout,@showmodel,@showserial,@showunits,@inact,@inactdate,@inactreason,GETDATE(),GETDATE(),@who,@who); SELECT CAST(SCOPE_IDENTITY() AS bigint);";
+                "@refno,@desc,@r1,@r2,@note,@dept,@proj,@strategy,@rentsep,@rentday,@invrpt,@gensoa,@soarpt,@genlist,@listrpt,@emailtpl,@pmode,@rentalbasis,@focresetunit,@focresetn,@fmtcode,@rlmode,@mlmode,@newlayout,@showmodel,@showserial,@showunits,@showreadings,@lumpsum,@inact,@inactdate,@inactreason,GETDATE(),GETDATE(),@who,@who); SELECT CAST(SCOPE_IDENTITY() AS bigint);";
             using (SqlCommand cmd = new SqlCommand(sql, conn, tx))
             {
                 AddContractParams(cmd, debtor);
@@ -5925,7 +6213,9 @@ namespace ServiceContractPhotocopier.ServiceContract.OperationForms
         /// <summary>What every line on this contract's invoices names under the charge: the model,
         /// the serial numbers of the machines it covers, or neither. Decided in Meters &amp; Pricing,
         /// because that is the screen about what the invoice looks like.</summary>
-        private bool _showModel = true, _showSerial = true, _showUnits = true;
+        private bool _showModel = true, _showSerial = true, _showUnits = true, _showReadings = true;
+        /// <summary>Every rental as one lump-sum line, Qty 1 MTH (set on Meters &amp; Pricing).</summary>
+        private bool _rentalLumpSum;
 
         /// <summary>Whether the duty label rides on the charge line -- the contract's own answer,
         /// which outranks the Billing Format. Empty until a contract is loaded.</summary>
@@ -6079,6 +6369,10 @@ namespace ServiceContractPhotocopier.ServiceContract.OperationForms
                 || AsStr(r["ShowSerialOnLine"]).Trim().ToUpperInvariant() != "N";
             _showUnits = !r.Table.Columns.Contains("ShowUnitsOnLine")
                 || AsStr(r["ShowUnitsOnLine"]).Trim().ToUpperInvariant() != "N";
+            _showReadings = !r.Table.Columns.Contains("ShowReadingsOnLine")
+                || AsStr(r["ShowReadingsOnLine"]).Trim().ToUpperInvariant() != "N";
+            _rentalLumpSum = r.Table.Columns.Contains("RentalLumpSum")
+                && AsStr(r["RentalLumpSum"]).Trim().ToUpperInvariant() == "Y";
             _rentalLineMode = ModeOf(r, "RentalLineMode", ServiceContractPhotocopier.Classes.ScpBillingFormat.LINE_ACROSS_MODEL);
             _meterLineMode = ModeOf(r, "MeterLineMode", ServiceContractPhotocopier.Classes.ScpBillingFormat.LINE_PER_MACHINE);
             if (SluBillingFormat != null)
@@ -6276,6 +6570,8 @@ namespace ServiceContractPhotocopier.ServiceContract.OperationForms
                 f.ResultShowModel = _showModel;
                 f.ResultShowSerial = _showSerial;
                 f.ResultShowUnits = _showUnits;
+                f.ResultShowReadings = _showReadings;
+                f.ResultRentalLumpSum = _rentalLumpSum;
                 // Sample Invoice from inside the screen: the contract owns the debtor, the templates
                 // and the number, so it draws it; the line screen only says when.
                 f.ShowSample = delegate
@@ -6291,11 +6587,14 @@ namespace ServiceContractPhotocopier.ServiceContract.OperationForms
                     _sampleShowModel = f.ResultShowModel;
                     _sampleShowSerial = f.ResultShowSerial;
                     _sampleShowUnits = f.ResultShowUnits;
+                    _sampleShowReadings = f.ResultShowReadings;
+                    _sampleLumpSum = f.ResultRentalLumpSum;
                     try { barSampleInvoice_ItemClick(null, null); }
                     finally
                     {
                         _sampleTerms = null; _sampleSplit = null;
-                        _sampleShowModel = null; _sampleShowSerial = null; _sampleShowUnits = null;
+                        _sampleShowModel = null; _sampleShowSerial = null; _sampleShowUnits = null; _sampleShowReadings = null;
+                        _sampleLumpSum = null;
                     }
                 };
                 if (f.ShowDialog(this) != DialogResult.OK)
@@ -6308,6 +6607,8 @@ namespace ServiceContractPhotocopier.ServiceContract.OperationForms
                 _showModel = f.ResultShowModel;
                 _showSerial = f.ResultShowSerial;
                 _showUnits = f.ResultShowUnits;
+                _showReadings = f.ResultShowReadings;
+                _rentalLumpSum = f.ResultRentalLumpSum;
                 _lineTerms = f.Result;
                 _formatApplying = true;
                 try
@@ -6430,6 +6731,8 @@ namespace ServiceContractPhotocopier.ServiceContract.OperationForms
                 f.ShowModel = _sampleShowModel ?? _showModel;
                 f.ShowSerial = _sampleShowSerial ?? _showSerial;
                 f.ShowUnits = _sampleShowUnits ?? _showUnits;
+                f.ShowReadings = _sampleShowReadings ?? _showReadings;
+                f.RentalLumpSum = _useNewLayout && (_sampleLumpSum ?? _rentalLumpSum);
                 f.ShowDialog(this);
             }
         }
@@ -6446,7 +6749,7 @@ namespace ServiceContractPhotocopier.ServiceContract.OperationForms
 
         /// <summary>The two ticks as Meters &amp; Pricing is holding them, for the Sample Invoice
         /// button inside it. Null the rest of the time, and the contract's saved answers are used.</summary>
-        private bool? _sampleShowModel, _sampleShowSerial, _sampleShowUnits;
+        private bool? _sampleShowModel, _sampleShowSerial, _sampleShowUnits, _sampleShowReadings, _sampleLumpSum;
 
         private System.Collections.Generic.Dictionary<string, decimal> RentalPricesForSample()
         {
@@ -6664,7 +6967,8 @@ namespace ServiceContractPhotocopier.ServiceContract.OperationForms
                 "  THEN RentalBasis ELSE @rentalbasis END, " +
                 "FOCResetUnit=@focresetunit, FOCResetN=@focresetn, " +
                 "BillingFormatCode=@fmtcode, RentalLineMode=@rlmode, MeterLineMode=@mlmode, UseNewLayout=@newlayout, " +
-                "ShowModelOnLine=@showmodel, ShowSerialOnLine=@showserial, ShowUnitsOnLine=@showunits, " +
+                "ShowModelOnLine=@showmodel, ShowSerialOnLine=@showserial, ShowUnitsOnLine=@showunits, ShowReadingsOnLine=@showreadings, " +
+                "RentalLumpSum=@lumpsum, " +
                 "Inactive=@inact, InactiveDate=@inactdate, InactiveReason=@inactreason, " +
                 "Modified=GETDATE(), LastModified=GETDATE(), ModifiedBy=@who WHERE ContractKey=@ck";
             using (SqlCommand cmd = new SqlCommand(sql, conn, tx))
@@ -6716,6 +7020,8 @@ namespace ServiceContractPhotocopier.ServiceContract.OperationForms
             cmd.Parameters.AddWithValue("@showmodel", _showModel ? "Y" : "N");
             cmd.Parameters.AddWithValue("@showserial", _showSerial ? "Y" : "N");
             cmd.Parameters.AddWithValue("@showunits", _showUnits ? "Y" : "N");
+            cmd.Parameters.AddWithValue("@showreadings", _showReadings ? "Y" : "N");
+            cmd.Parameters.AddWithValue("@lumpsum", _rentalLumpSum ? "Y" : "N");
             cmd.Parameters.AddWithValue("@rentday", SpnRentalDay != null ? (object)(int)SpnRentalDay.Value : (object)_loadedRentalDay);
             cmd.Parameters.AddWithValue("@invrpt", TplVal(SluInvoiceTemplate, _loadedInvRpt));
             cmd.Parameters.AddWithValue("@gensoa", ChkGenerateSOA != null ? (ChkGenerateSOA.Checked ? "Y" : "N") : (_loadedGenSOA ? "Y" : "N"));

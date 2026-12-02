@@ -100,6 +100,7 @@ namespace ServiceContractPhotocopier.MeterReading.OperationForms
             this.ColRSerial = new DevExpress.XtraGrid.Columns.GridColumn();
             this.ColRMeter = new DevExpress.XtraGrid.Columns.GridColumn();
             this.ColRRentalFor = new DevExpress.XtraGrid.Columns.GridColumn();
+            this.ColRConsol = new DevExpress.XtraGrid.Columns.GridColumn();
             this.ColRLast = new DevExpress.XtraGrid.Columns.GridColumn();
             this.ColRCurrent = new DevExpress.XtraGrid.Columns.GridColumn();
             this.ColRUsage = new DevExpress.XtraGrid.Columns.GridColumn();
@@ -1047,6 +1048,7 @@ namespace ServiceContractPhotocopier.MeterReading.OperationForms
             this.ColRSerial,
             this.ColRMeter,
             this.ColRRentalFor,
+            this.ColRConsol,
             this.ColRLast,
             this.ColRCurrent,
             this.ColRSource,
@@ -1117,6 +1119,17 @@ namespace ServiceContractPhotocopier.MeterReading.OperationForms
             this.ColRRentalFor.Visible = true;
             this.ColRRentalFor.VisibleIndex = 3;
             this.ColRRentalFor.Width = 150;
+            //
+            // ColRConsol  (Rental Consolidation: the invoice a member machine's rental bills on)
+            //
+            this.ColRConsol.Caption = "Consolidation";
+            this.ColRConsol.FieldName = "ConsolName";
+            this.ColRConsol.Name = "ColRConsol";
+            this.ColRConsol.OptionsColumn.AllowEdit = false;
+            this.ColRConsol.ToolTip = "The Rental Consolidation this machine's rental is billed on: one invoice to the consolidation's customer";
+            this.ColRConsol.Visible = true;
+            this.ColRConsol.VisibleIndex = 4;
+            this.ColRConsol.Width = 120;
             //
             // ColRLast
             //
@@ -1574,6 +1587,7 @@ namespace ServiceContractPhotocopier.MeterReading.OperationForms
         private DevExpress.XtraGrid.Columns.GridColumn ColRSerial;
         private DevExpress.XtraGrid.Columns.GridColumn ColRMeter;
         private DevExpress.XtraGrid.Columns.GridColumn ColRRentalFor;
+        private DevExpress.XtraGrid.Columns.GridColumn ColRConsol;
         private DevExpress.XtraGrid.Columns.GridColumn ColRLast;
         private DevExpress.XtraGrid.Columns.GridColumn ColRCurrent;
         private DevExpress.XtraGrid.Columns.GridColumn ColRUsage;

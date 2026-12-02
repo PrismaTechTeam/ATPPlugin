@@ -154,6 +154,7 @@
         private DevExpress.XtraEditors.SimpleButton BtnItemBillGroup;
         private DevExpress.XtraEditors.SimpleButton BtnItemMeters;
         private DevExpress.XtraEditors.SimpleButton BtnItemDetach;
+        private DevExpress.XtraEditors.SimpleButton BtnItemReplace;
         private DevExpress.XtraEditors.LabelControl LblItemsHint;
         private DevExpress.XtraTab.XtraTabPage PageSpareParts;
         private DevExpress.XtraEditors.PanelControl PnlSpBar;
@@ -390,6 +391,7 @@
             this.BtnItemDelete = new DevExpress.XtraEditors.SimpleButton();
             this.BtnItemAttach = new DevExpress.XtraEditors.SimpleButton();
             this.BtnItemDetach = new DevExpress.XtraEditors.SimpleButton();
+            this.BtnItemReplace = new DevExpress.XtraEditors.SimpleButton();
             this.BtnItemBillGroup = new DevExpress.XtraEditors.SimpleButton();
             this.BtnItemMeters = new DevExpress.XtraEditors.SimpleButton();
             this.BtnItemQuickAdd = new DevExpress.XtraEditors.SimpleButton();
@@ -2491,6 +2493,7 @@
             this.PnlItemBar.Controls.Add(this.BtnItemDelete);
             this.PnlItemBar.Controls.Add(this.BtnItemAttach);
             this.PnlItemBar.Controls.Add(this.BtnItemDetach);
+            this.PnlItemBar.Controls.Add(this.BtnItemReplace);
             this.PnlItemBar.Controls.Add(this.BtnItemBillGroup);
             this.PnlItemBar.Controls.Add(this.BtnItemMeters);
             this.PnlItemBar.Controls.Add(this.BtnItemQuickAdd);
@@ -2504,7 +2507,7 @@
             // 
             this.LblItemsHint.Appearance.ForeColor = System.Drawing.Color.FromArgb(((int)(((byte)(198)))), ((int)(((byte)(40)))), ((int)(((byte)(40)))));
             this.LblItemsHint.Appearance.Options.UseForeColor = true;
-            this.LblItemsHint.Location = new System.Drawing.Point(904, 11);
+            this.LblItemsHint.Location = new System.Drawing.Point(1092, 11);
             this.LblItemsHint.Name = "LblItemsHint";
             this.LblItemsHint.Size = new System.Drawing.Size(0, 13);
             this.LblItemsHint.TabIndex = 5;
@@ -2538,6 +2541,18 @@
             this.BtnItemDetach.TabIndex = 4;
             this.BtnItemDetach.Text = "Detach from Contract";
             this.BtnItemDetach.Click += new System.EventHandler(this.BtnItemDetach_Click);
+            // 
+            // BtnItemReplace
+            // 
+            this.BtnItemReplace.ImageOptions.ImageUri.Uri = "Refresh;Size16x16";
+            this.BtnItemReplace.Location = new System.Drawing.Point(932, 5);
+            this.BtnItemReplace.Name = "BtnItemReplace";
+            this.BtnItemReplace.Size = new System.Drawing.Size(150, 24);
+            this.BtnItemReplace.TabIndex = 8;
+            this.BtnItemReplace.Text = "Replace Machine...";
+            this.BtnItemReplace.ToolTip = "Replace the selected machine by another one: the old one stays in the contract (inactive, with its history), " +
+    "the new one goes right below it with the old one's terms.";
+            this.BtnItemReplace.Click += new System.EventHandler(this.BtnItemReplace_Click);
             // 
             // BtnItemBillGroup
             // 

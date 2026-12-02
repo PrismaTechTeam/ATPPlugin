@@ -56,6 +56,10 @@ namespace ServiceContractPhotocopier.GeneralSetup.MasterForms
         private DevExpress.XtraEditors.CheckEdit ChkIsHq;
         private DevExpress.XtraEditors.LabelControl LblResultCaption;
         private DevExpress.XtraEditors.MemoEdit MemoResult;
+        private DevExpress.XtraEditors.PanelControl PanelFooter;
+        private DevExpress.XtraEditors.LabelControl LblApiLight;
+        private DevExpress.XtraEditors.LabelControl LblApiStatus;
+        private DevExpress.XtraEditors.SimpleButton BtnApiCheck;
 
         #region Windows Form Designer generated code
 
@@ -102,6 +106,10 @@ namespace ServiceContractPhotocopier.GeneralSetup.MasterForms
             this.ChkIsHq = new DevExpress.XtraEditors.CheckEdit();
             this.LblResultCaption = new DevExpress.XtraEditors.LabelControl();
             this.MemoResult = new DevExpress.XtraEditors.MemoEdit();
+            this.PanelFooter = new DevExpress.XtraEditors.PanelControl();
+            this.LblApiLight = new DevExpress.XtraEditors.LabelControl();
+            this.LblApiStatus = new DevExpress.XtraEditors.LabelControl();
+            this.BtnApiCheck = new DevExpress.XtraEditors.SimpleButton();
             ((System.ComponentModel.ISupportInitialize)(this.PanelToolbar)).BeginInit();
             this.PanelToolbar.SuspendLayout();
             ((System.ComponentModel.ISupportInitialize)(this.Grid)).BeginInit();
@@ -118,6 +126,8 @@ namespace ServiceContractPhotocopier.GeneralSetup.MasterForms
             ((System.ComponentModel.ISupportInitialize)(this.ChkInactive.Properties)).BeginInit();
             ((System.ComponentModel.ISupportInitialize)(this.ChkIsHq.Properties)).BeginInit();
             ((System.ComponentModel.ISupportInitialize)(this.MemoResult.Properties)).BeginInit();
+            ((System.ComponentModel.ISupportInitialize)(this.PanelFooter)).BeginInit();
+            this.PanelFooter.SuspendLayout();
             this.SuspendLayout();
             //
             // PanelHeaderTop
@@ -483,11 +493,52 @@ namespace ServiceContractPhotocopier.GeneralSetup.MasterForms
             this.MemoResult.Size = new System.Drawing.Size(596, 72);
             this.MemoResult.TabIndex = 16;
             //
+            // PanelFooter
+            //
+            this.PanelFooter.Controls.Add(this.LblApiLight);
+            this.PanelFooter.Controls.Add(this.LblApiStatus);
+            this.PanelFooter.Controls.Add(this.BtnApiCheck);
+            this.PanelFooter.Dock = System.Windows.Forms.DockStyle.Bottom;
+            this.PanelFooter.Location = new System.Drawing.Point(0, 590);
+            this.PanelFooter.Name = "PanelFooter";
+            this.PanelFooter.Size = new System.Drawing.Size(1060, 30);
+            this.PanelFooter.TabIndex = 20;
+            //
+            // LblApiLight
+            //
+            this.LblApiLight.Appearance.Font = new System.Drawing.Font("Segoe UI", 12F, System.Drawing.FontStyle.Bold);
+            this.LblApiLight.Appearance.ForeColor = System.Drawing.Color.Gray;
+            this.LblApiLight.Appearance.Options.UseFont = true;
+            this.LblApiLight.Appearance.Options.UseForeColor = true;
+            this.LblApiLight.Location = new System.Drawing.Point(10, 4);
+            this.LblApiLight.Name = "LblApiLight";
+            this.LblApiLight.Size = new System.Drawing.Size(12, 21);
+            this.LblApiLight.TabIndex = 0;
+            this.LblApiLight.Text = "●";
+            //
+            // LblApiStatus
+            //
+            this.LblApiStatus.Location = new System.Drawing.Point(30, 8);
+            this.LblApiStatus.Name = "LblApiStatus";
+            this.LblApiStatus.Size = new System.Drawing.Size(120, 13);
+            this.LblApiStatus.TabIndex = 1;
+            this.LblApiStatus.Text = "ATP API: checking...";
+            //
+            // BtnApiCheck
+            //
+            this.BtnApiCheck.Anchor = ((System.Windows.Forms.AnchorStyles)((System.Windows.Forms.AnchorStyles.Top | System.Windows.Forms.AnchorStyles.Right)));
+            this.BtnApiCheck.Location = new System.Drawing.Point(970, 3);
+            this.BtnApiCheck.Name = "BtnApiCheck";
+            this.BtnApiCheck.Size = new System.Drawing.Size(80, 24);
+            this.BtnApiCheck.TabIndex = 2;
+            this.BtnApiCheck.Text = "Check now";
+            //
             // InterBillSetup_Form
             //
             this.ClientSize = new System.Drawing.Size(1060, 620);
             this.Controls.Add(this.PanelDetail);
             this.Controls.Add(this.Grid);
+            this.Controls.Add(this.PanelFooter);
             this.Controls.Add(this.PanelToolbar);
             this.Controls.Add(this.PanelHeaderTop);
             this.Name = "InterBillSetup_Form";
@@ -503,6 +554,9 @@ namespace ServiceContractPhotocopier.GeneralSetup.MasterForms
             ((System.ComponentModel.ISupportInitialize)(this.TxtDatabase.Properties)).EndInit();
             ((System.ComponentModel.ISupportInitialize)(this.TxtServer.Properties)).EndInit();
             ((System.ComponentModel.ISupportInitialize)(this.TxtAlias.Properties)).EndInit();
+            this.PanelFooter.ResumeLayout(false);
+            this.PanelFooter.PerformLayout();
+            ((System.ComponentModel.ISupportInitialize)(this.PanelFooter)).EndInit();
             this.PanelDetail.ResumeLayout(false);
             this.PanelDetail.PerformLayout();
             ((System.ComponentModel.ISupportInitialize)(this.PanelDetail)).EndInit();

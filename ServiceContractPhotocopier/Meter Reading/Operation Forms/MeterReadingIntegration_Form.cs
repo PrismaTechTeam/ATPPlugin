@@ -358,10 +358,10 @@ namespace ServiceContractPhotocopier.MeterReading.OperationForms
                 try { dpi = this.DeviceDpi; } catch { }
                 AutoCount.Images.IAutoCountImage img =
                     AutoCount.Images.ImageHelper.GetAutoCountImage(new System.Drawing.SizeF(dpi, dpi));
-                SetBtnAcIcon(this.BtnRefresh, img.GetLargeImage_Refresh());
-                SetBtnAcIcon(this.BtnFetch, img.GetLargeImage_Inquiry());
-                SetBtnAcIcon(this.BtnSelfManualKeyIn, img.GetLargeImage_Approve());
-                SetBtnAcIcon(this.BtnGenerateInvoice, img.GetLargeImage_New());
+                SetBtnAcIcon(this.BtnRefresh, ServiceContractPhotocopier.Classes.ScpImage.Get(img, "GetLargeImage_Refresh"));
+                SetBtnAcIcon(this.BtnFetch, ServiceContractPhotocopier.Classes.ScpImage.Get(img, "GetLargeImage_Inquiry"));
+                SetBtnAcIcon(this.BtnSelfManualKeyIn, ServiceContractPhotocopier.Classes.ScpImage.Get(img, "GetLargeImage_Approve"));
+                SetBtnAcIcon(this.BtnGenerateInvoice, ServiceContractPhotocopier.Classes.ScpImage.Get(img, "GetLargeImage_New"));
             }
             catch { }   // icons are cosmetic — never block the form over an image lookup
             // Filter/Reset are the small 28px buttons inside Filter Options — compact SVGs fit there.
@@ -553,6 +553,17 @@ namespace ServiceContractPhotocopier.MeterReading.OperationForms
                 take.BeginGroup = true;
                 take.Enabled = ServiceContractPhotocopier.Classes.ScpInvoiceRun.WhyCannotTakeOver(rr).Length == 0;
                 e.Menu.Items.Add(take);
+                // 1.5.0.17: waives are dated entries against the meter.
+                DevExpress.Utils.Menu.DXMenuItem addWaive =
+                    new DevExpress.Utils.Menu.DXMenuItem("Add waive for this meter...",
+                        delegate { AddWaiveFromRow(rr); });
+                addWaive.BeginGroup = true;
+                addWaive.Enabled = IsNotesEditable(rr) && ServiceContractPhotocopier.Classes.ScpMeterWaive.CanWaive();
+                e.Menu.Items.Add(addWaive);
+                DevExpress.Utils.Menu.DXMenuItem hist =
+                    new DevExpress.Utils.Menu.DXMenuItem("Readings && waives of this machine...",
+                        delegate { OpenReadingsAndWaives(rr); });
+                e.Menu.Items.Add(hist);
                 return;
             }
             if (e.MenuType != DevExpress.XtraGrid.Views.Grid.GridMenuType.Column) return;
@@ -708,7 +719,7 @@ namespace ServiceContractPhotocopier.MeterReading.OperationForms
                 float dpi2 = 96f;
                 try { dpi2 = this.DeviceDpi; } catch { }
                 SetBtnAcIcon(_btnSetting,
-                    AutoCount.Images.ImageHelper.GetAutoCountImage(new System.Drawing.SizeF(dpi2, dpi2)).GetLargeImage_Options());
+                    ServiceContractPhotocopier.Classes.ScpImage.Get(AutoCount.Images.ImageHelper.GetAutoCountImage(new System.Drawing.SizeF(dpi2, dpi2)), "GetLargeImage_Options"));
             }
             catch { }
 
@@ -1746,7 +1757,9 @@ namespace ServiceContractPhotocopier.MeterReading.OperationForms
                     "  JOIN dbo.zSCP2_ItemMeter im ON im.ItemMeterKey = e.ItemMeterKey " +
                     "  JOIN dbo.zSCP2_Item i ON i.ItemKey = im.ItemKey " +
                     "  JOIN dbo.zSCP2_Contract c ON c.ContractKey = i.ContractKey " +
-                    " WHERE e.InvoicedDocKey IS NULL AND i.Inactive = 'N' AND c.Inactive = 'N' " +
+                    // Replace Machine: a replaced machine's unbilled final reading of its last period still counts
+                    " WHERE e.InvoicedDocKey IS NULL AND " + ServiceContractPhotocopier.Classes.ScpMachineReplace.LiveItemSqlAt(_dbSetting, "i", "e.PeriodYear * 100 + e.PeriodMonth") +
+                    "   AND c.Inactive = 'N' " +
                     "   AND (e.PeriodYear * 12 + e.PeriodMonth) < " + now +
                     "   AND (e.PeriodYear * 12 + e.PeriodMonth) >= " + (now - 6) +
                     " GROUP BY e.PeriodYear, e.PeriodMonth " +
@@ -1965,7 +1978,9 @@ namespace ServiceContractPhotocopier.MeterReading.OperationForms
                     "  FROM dbo.zSCP2_ItemMeter m " +
                     "  JOIN dbo.zSCP2_Item i ON i.ItemKey = m.ItemKey " +
                     "  JOIN dbo.zSCP2_Contract c ON c.ContractKey = i.ContractKey " +
-                    " WHERE " + (inclInactive ? "1=1 " : "i.Inactive='N' AND c.Inactive='N' ") +
+                    // Replace Machine: the day strip counts what the period bills (old machine up to its month, new from the next)
+                    " WHERE " + (inclInactive ? "1=1 " : ServiceContractPhotocopier.Classes.ScpMachineReplace.LiveItemSql(_dbSetting, "i", year, month) + " AND c.Inactive='N' ") +
+                    "   AND " + ServiceContractPhotocopier.Classes.ScpMachineReplace.WindowSql(_dbSetting, "i", year, month) + " " +
                     "   AND NOT EXISTS (SELECT 1 FROM dbo.zSCP2_MeterEntry me " +
                     "                    WHERE me.ItemMeterKey = m.ItemMeterKey " +
                     "                      AND me.PeriodYear = " + year +
@@ -2108,7 +2123,9 @@ namespace ServiceContractPhotocopier.MeterReading.OperationForms
                 bool includeInactive = ServiceContractPhotocopier.Data.PumsConfig.GetBool(
                     _dbSetting, ServiceContractPhotocopier.Data.PumsConfig.KEY_INCLUDE_INACTIVE,
                     ServiceContractPhotocopier.Data.PumsConfig.DEFAULT_INCLUDE_INACTIVE);
-                string inactiveFilter = includeInactive ? "1=1" : "i.Inactive='N' AND c.Inactive='N'";
+                // Replace Machine: a machine replaced this month still shows -- its final reading bills this month.
+                string inactiveFilter = includeInactive ? "1=1"
+                    : ServiceContractPhotocopier.Classes.ScpMachineReplace.LiveItemSql(_dbSetting, "i", year, month) + " AND c.Inactive='N'";
                 // A bound item stores its expiry as an OVERRIDE only (inherited dates are NULL on the
                 // item row), so the effective expiry is COALESCE(item, contract).
                 string expiryFilter = includeExpired ? "" :
@@ -2309,7 +2326,8 @@ namespace ServiceContractPhotocopier.MeterReading.OperationForms
                     "  JOIN dbo.zSCP2_MeterEntry me ON me.ItemMeterKey = m2.ItemMeterKey " +
                     "  WHERE me.PeriodYear=" + year + " AND me.PeriodMonth=" + month +
                     "    AND me.InvoicedDocKey IS NOT NULL) inv ON inv.ItemKey = i.ItemKey " +
-                    "WHERE i.Inactive='N' AND c.Inactive='N' " +
+                    "WHERE " + ServiceContractPhotocopier.Classes.ScpMachineReplace.LiveItemSql(_dbSetting, "i", year, month) + " AND c.Inactive='N' " +
+                    "AND " + ServiceContractPhotocopier.Classes.ScpMachineReplace.WindowSql(_dbSetting, "i", year, month) + " " +
                     "AND EXISTS (SELECT 1 FROM dbo.zSCP2_ItemMeter mm WHERE mm.ItemKey = i.ItemKey) " +
                     "AND (COALESCE(i.ServiceExpiryDate, c.ServiceExpiryDate) IS NULL " +
                     "  OR COALESCE(i.ServiceExpiryDate, c.ServiceExpiryDate) >= DATEFROMPARTS(" + year + "," + month + ",1)) " +
@@ -2485,6 +2503,29 @@ namespace ServiceContractPhotocopier.MeterReading.OperationForms
             SetNum("LastReading", "Last Reading", 95, false, "n0");
             SetNum("CurrentReading", "Current Reading", 100, true, "n0");
             SetNum("MeterUsage", "Meter Usage", 95, false, "n0");
+            // 1.5.0.17: the period's waive (copies not billed, with a reason -- needs the "Waive meter
+            // usage" right) and remark (the reason a PUMS reading was replaced). The usage stays the
+            // true count; Total Charges is what is billed after the waive.
+            SetNum("WaiveQty", "Waive Qty", 75, false, "n0");     // open waive entries due by this reading
+            SetCol("WaiveReason", "Waive Reason", 170, false);
+            SetCol("WaiveNote", "Waive Note", 220, false);        // more waived than used: what stays open
+            SetCol("WaiveBy", "Waived By", 90, false);
+            SetCol("EntryRemark", "Remark / Override Reason", 190, true);
+            SetNum("PumsReading", "PUMS Reading (replaced)", 120, false, "n0");
+            SetCol("EditedBy", "Edited By", 80, false);
+            SetCol("EditedAt", "Edited At", 115, false);
+            GridColumn cEdAt = ActiveView.Columns["EditedAt"];
+            if (cEdAt != null)
+            {
+                cEdAt.DisplayFormat.FormatType = DevExpress.Utils.FormatType.DateTime;
+                cEdAt.DisplayFormat.FormatString = "dd/MM/yyyy HH:mm";
+            }
+            GridColumn cPums = ActiveView.Columns["PumsReading"];
+            if (cPums != null)
+            {
+                // 0 = never overridden: show nothing rather than a 0 that reads like a PUMS reading of 0.
+                cPums.DisplayFormat.FormatString = "#,##0;-#,##0;''";
+            }
             SetNum("TotalCharges", "Total Charges", 95, false, "n2");
             SetCol("LastInvNo", "Last Invoice No", 110, false);
             SetCol("LastInvDate", "Last Invoice Date", 105, false);
@@ -2550,7 +2591,8 @@ namespace ServiceContractPhotocopier.MeterReading.OperationForms
             foreach (string nm in new string[] { "MeterType", "MeterTypeName", "MinCharges", "UnitPrice",
                 "FOCQty", "RebatePct", "LastReadDate", "LastAuditDate", "LastFetchDate", "LastReading",
                 "CurrentReading", "MeterUsage", "TotalCharges", "FetchedReading", "EntrySource", "TrackingId",
-                "UseMin", "MultiPriceCode", "Role" })
+                "UseMin", "MultiPriceCode", "Role",
+                "WaiveQty", "WaiveReason", "WaiveNote", "WaiveBy", "EntryRemark", "PumsReading", "EditedBy", "EditedAt" })
                 if (ActiveView.Columns[nm] != null)
                     ActiveView.Columns[nm].OptionsColumn.AllowMerge = DevExpress.Utils.DefaultBoolean.False;
 
@@ -3339,8 +3381,190 @@ namespace ServiceContractPhotocopier.MeterReading.OperationForms
                     e.Cancel = true;
                 return;
             }
+            // 1.5.0.17: waive -- a read meter, a staged reading, not invoiced, and the user holds the
+            // "Waive meter usage" right. Remark -- any read meter not yet invoiced.
+            if (V(sender).FocusedColumn.FieldName == "WaiveQty" || V(sender).FocusedColumn.FieldName == "WaiveReason")
+            {
+                e.Cancel = true;   // waives are dated entries: row menu "Add waive..." or Readings & Waives
+                return;
+            }
+            if (V(sender).FocusedColumn.FieldName == "EntryRemark")
+            {
+                if (r == null || !IsNotesEditable(r)) e.Cancel = true;
+                return;
+            }
             if (V(sender).FocusedColumn.FieldName != "CurrentReading") return;
             if (r == null || !IsInlineEditable(r)) e.Cancel = true;
+        }
+
+        /// <summary>1.5.0.17: may this row take a waive / remark? A read meter (not rental / waive /
+        /// minimum), with a reading, whose period is not invoiced yet -- an invoiced period is
+        /// corrected by credit note, never underneath its invoice. A locked auto-fetch snapshot still
+        /// takes one: it is the reading that is locked, not the decision what to bill.</summary>
+        private bool IsNotesEditable(DataRow r)
+        {
+            if (r == null) return false;
+            if (r["IsFlat"] != DBNull.Value && Convert.ToBoolean(r["IsFlat"])) return false;
+            if (S(r["InvoicedDocNo"]).Trim().Length > 0) return false;
+            return Dec(r["CurrentReading"]) > 0m;
+        }
+
+        /// <summary>The period's staged values for one meter, straight from the database -- what a
+        /// refused edit goes back to.</summary>
+        private DataRow StagedEntry(long imk, int year, int month)
+        {
+            try
+            {
+                DataTable t = _dbSetting.GetDataTable(
+                    "SELECT CurrentReading, " +
+                    "ISNULL(EntryRemark,'') AS EntryRemark, ISNULL(PumsReading,0) AS PumsReading, " +
+                    "ISNULL(EditedBy,'') AS EditedBy, EditedAt, Source " +
+                    "FROM dbo.zSCP2_MeterEntry WHERE ItemMeterKey=" + imk + " AND PeriodYear=" + year +
+                    " AND PeriodMonth=" + month, false);
+                return t.Rows.Count > 0 ? t.Rows[0] : null;
+            }
+            catch { return null; }
+        }
+
+        /// <summary>Puts the staged waive / remark back on the grid row (after a save or a refusal).</summary>
+        private void ShowStagedNotes(DataRow r, DataRow s)
+        {
+            r["EntryRemark"] = s == null ? "" : S(s["EntryRemark"]);
+            r["PumsReading"] = s == null ? 0m : Dec(s["PumsReading"]);
+            r["EditedBy"] = s == null ? "" : S(s["EditedBy"]);
+            r["EditedAt"] = s == null || s["EditedAt"] == DBNull.Value ? (object)DBNull.Value : s["EditedAt"];
+        }
+
+        /// <summary>
+        /// 1.5.0.17: one more waive at billing time (row menu). It is the same dated entry the
+        /// machine's Readings &amp; Waives window records -- reason required, the access right checked --
+        /// and the row then shows every open entry due by its reading date. The Waive Qty / Reason
+        /// cells themselves are read-only: a waive is an entry, not a number typed over another.
+        /// </summary>
+        private void AddWaiveFromRow(DataRow r)
+        {
+            if (_dbSetting == null || r == null) return;
+            if (!ServiceContractPhotocopier.Classes.ScpMeterWaive.CanWaive())
+            {
+                XtraMessageBox.Show("You do not have the access right \"Waive meter usage\".", "Waive", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+            long imk = D64(r["ItemMeterKey"]);
+            int year = SelectedYear(), month = SelectedMonth();
+            DateTime periodEnd = new DateTime(year, month, DateTime.DaysInMonth(year, month));
+            DateTime when = r["LastAuditDate"] != DBNull.Value ? Convert.ToDateTime(r["LastAuditDate"]) : periodEnd;
+            List<KeyValuePair<long, string>> meters = new List<KeyValuePair<long, string>>();
+            meters.Add(new KeyValuePair<long, string>(imk, S(r["Role"]) + " - " + S(r["MeterTypeName"])));
+            using (MeterWaiveEntry_Form f = new MeterWaiveEntry_Form(S(r["ServiceItemNo"]) + "  " + S(r["SerialNo"]),
+                       meters, imk, when, "Usage this period: " + Dec(r["MeterUsage"]).ToString("n0") +
+                       (Dec(r["WaiveQty"]) > 0m ? ",  already waived: " + Dec(r["WaiveQty"]).ToString("n0") : "")))
+            {
+                if (f.ShowDialog(this) != DialogResult.OK) return;
+                try
+                {
+                    ServiceContractPhotocopier.Classes.ScpMeterWaive.Add(_dbSetting, f.ItemMeterKey, f.WaiveDate, f.Qty, f.Reason,
+                        ServiceContractPhotocopier.Classes.ScpMeterWaive.SOURCE_BILLING);
+                }
+                catch (Exception ex)
+                {
+                    XtraMessageBox.Show("The waive was not saved:\r\n" + ex.Message, "Waive", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return;
+                }
+                if (f.WaiveDate.Date > when.Date)
+                    XtraMessageBox.Show("Saved. It is dated after this reading (" + when.ToString("dd/MM/yyyy") +
+                        "), so it waits for the next billing.", "Waive", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+            RefreshWaives();
+        }
+
+        /// <summary>Every row's open waive entries again, and the money they change.</summary>
+        private void RefreshWaives()
+        {
+            if (_dtGrid == null) return;
+            ServiceContractPhotocopier.Classes.ScpBillingRows.ApplyOpenWaives(_dbSetting, _dtGrid, SelectedYear(), SelectedMonth());
+            foreach (DataRow x in _dtGrid.Rows)
+            {
+                if (x.RowState == DataRowState.Deleted) continue;
+                bool flat = x["IsFlat"] != DBNull.Value && Convert.ToBoolean(x["IsFlat"]);
+                if (!flat && Dec(x["CurrentReading"]) > 0m) Recalc(x);
+            }
+            if (ActiveGrid != null) ActiveGrid.RefreshDataSource();
+        }
+
+        /// <summary>The machine's readings and waive entries together, where waives are added and
+        /// cancelled (Meter Reading's row menu; Maintain Service Item has the same window).</summary>
+        private void OpenReadingsAndWaives(DataRow r)
+        {
+            if (r == null) return;
+            using (MeterReadingHistory_Form h = new MeterReadingHistory_Form(
+                _dbSetting, D64(r["ItemKey"]), S(r["ServiceItemNo"]), S(r["SerialNo"]), S(r["LastInvNo"])))
+            {
+                h.ShowDialog(this);
+            }
+            RefreshWaives();
+        }
+
+        /// <summary>1.5.0.17: the Remark cell. Optional on a plain manual reading; on a reading that
+        /// replaced a PUMS one it is the override reason and cannot be emptied.</summary>
+        private void SaveInlineRemark(DataRow r)
+        {
+            if (_dbSetting == null || r == null) return;
+            long imk = D64(r["ItemMeterKey"]);
+            int year = SelectedYear(), month = SelectedMonth();
+            DataRow staged = StagedEntry(imk, year, month);
+            if (staged == null)
+            {
+                ShowStagedNotes(r, null);
+                XtraMessageBox.Show("Key in or fetch this meter's reading first -- a remark belongs to a reading.", "Remark",
+                    MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+            string remark = S(r["EntryRemark"]).Trim();
+            decimal pums = Dec(staged["PumsReading"]);
+            if (remark.Length == 0 && pums > 0m && Dec(staged["CurrentReading"]) != pums)
+            {
+                ShowStagedNotes(r, staged);
+                XtraMessageBox.Show("This reading replaced the PUMS reading " + pums.ToString("n0") +
+                    ", so its reason cannot be left empty.", "Remark", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+            if (SaveNotes(imk, year, month, remark, null,
+                    ServiceContractPhotocopier.Classes.ScpMeterEntryNotes.SOURCE_REMARK))
+                ShowStagedNotes(r, StagedEntry(imk, year, month));
+            else
+                ShowStagedNotes(r, staged);
+        }
+
+        /// <summary>One short transaction around ScpMeterEntryNotes.Save; false (and a message) when the
+        /// period has no staged reading or is already invoiced.</summary>
+        private bool SaveNotes(long imk, int year, int month, string remark, decimal? pumsReading, string source)
+        {
+            try
+            {
+                using (SqlConnection cn = new SqlConnection(_dbSetting.ConnectionString))
+                {
+                    cn.Open();
+                    using (SqlTransaction tx = cn.BeginTransaction("EntryNotes"))
+                    {
+                        bool ok = ServiceContractPhotocopier.Classes.ScpMeterEntryNotes.Save(
+                            cn, tx, imk, year, month, remark, pumsReading, source);
+                        if (!ok)
+                        {
+                            tx.Rollback();
+                            XtraMessageBox.Show("Not saved: this meter has no reading for the period, or the period is already invoiced.",
+                                "Meter Reading", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                            return false;
+                        }
+                        tx.Commit();
+                        return true;
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                XtraMessageBox.Show("Not saved:\r\n" + ex.Message, "Meter Reading", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return false;
+            }
         }
 
         // Demo #2(a): the grid twin of the detail dialog's save (manual / cleared-to-0 branches).
@@ -3450,6 +3674,40 @@ namespace ServiceContractPhotocopier.MeterReading.OperationForms
             if (imk <= 0) return;
             int year = SelectedYear(), month = SelectedMonth();
             decimal cv = Dec(r["CurrentReading"]);
+
+            // 1.5.0.17: a typed reading that replaces a PUMS reading needs a reason, and the PUMS value
+            // is kept beside it. Asked BEFORE the transaction opens -- never hold locks over a dialog.
+            decimal pums = 0m;
+            string overrideWhy = null;
+            if (cv > 0m)
+            {
+                try
+                {
+                    using (SqlConnection cn0 = new SqlConnection(_dbSetting.ConnectionString))
+                    {
+                        cn0.Open();
+                        pums = ServiceContractPhotocopier.Classes.ScpMeterEntryNotes.PumsValue(
+                            cn0, null, imk, year, month, Dec(r["FetchedReading"]));
+                    }
+                }
+                catch { pums = 0m; }
+                if (pums > 0m && cv != pums)
+                {
+                    string typed = DevExpress.XtraEditors.XtraInputBox.Show(this,
+                        "PUMS read this meter as " + pums.ToString("n0") + "; you typed " + cv.ToString("n0") +
+                        ".\r\nWhy is the PUMS reading being replaced?",
+                        "Override PUMS reading", "");
+                    overrideWhy = (typed ?? "").Trim();
+                    if (overrideWhy.Length == 0)
+                    {
+                        // No reason, no override: the cell goes back to what is staged (or what PUMS gave).
+                        DataRow back = StagedEntry(imk, year, month);
+                        r["CurrentReading"] = back != null ? Dec(back["CurrentReading"]) : pums;
+                        Recalc(r);
+                        return;
+                    }
+                }
+            }
             try
             {
                 using (SqlConnection cn = new SqlConnection(_dbSetting.ConnectionString))
@@ -3460,7 +3718,13 @@ namespace ServiceContractPhotocopier.MeterReading.OperationForms
                         try
                         {
                             if (cv > 0m)
+                            {
                                 UpsertStaging(cn, tx, imk, year, month, cv, DateTime.Now, "MANUAL", S(r["TrackingId"]));
+                                if (overrideWhy != null)
+                                    ServiceContractPhotocopier.Classes.ScpMeterEntryNotes.Save(cn, tx, imk, year, month,
+                                        overrideWhy, pums,
+                                        ServiceContractPhotocopier.Classes.ScpMeterEntryNotes.SOURCE_OVERRIDE);
+                            }
                             else
                                 DeleteStaging(cn, tx, imk, year, month);
                             tx.Commit();
@@ -3486,11 +3750,15 @@ namespace ServiceContractPhotocopier.MeterReading.OperationForms
                 r["Sel"] = true;
                 r["Status"] = "Manual (saved)  " + DateTime.Now.ToString("dd/MM/yyyy");
                 ShowStagedDate(r, imk, year, month);   // the date this reading now carries
+                ShowStagedNotes(r, StagedEntry(imk, year, month));   // 1.5.0.17: remark / PUMS value / waive
+                Recalc(r);
             }
             else
             {   // cleared to 0 → same full reset as the detail dialog's cleared branch
                 r["EntrySource"] = ""; r["TrackingId"] = ""; r["HasConflict"] = false;
                 r["FetchedReading"] = 0m; r["MachineStatus"] = ""; r["Sel"] = false; r["Status"] = "";
+                ShowStagedNotes(r, null);   // the reading is gone, and its waive / remark with it
+                Recalc(r);
             }
             SyncSelCssi();   // Sel changed programmatically — keep the merged checkbox truthful
         }
@@ -3544,6 +3812,13 @@ namespace ServiceContractPhotocopier.MeterReading.OperationForms
             dt.Columns.Add("HasLadder", typeof(bool));     // a multi-price ladder drives price + FOC
             dt.Columns.Add("LadderFoc", typeof(decimal));  // the free copies the engine takes: Free Qty + any old 0.00 band
             dt.Columns.Add("TierIncremental", typeof(bool)); // the contract prices its tiers band by band (ATP-3)
+            dt.Columns.Add("UsageDivisor", typeof(decimal));        // 1.5.0.17: meter type's "divide usage by N"
+            dt.Columns.Add("UsageDivisorRounding", typeof(string)); // R / U / D
+            dt.Columns.Add("WaiveQty", typeof(decimal));            // 1.5.0.17: the period's waive...
+            dt.Columns.Add("WaiveReason", typeof(string));
+            dt.Columns.Add("EntryRemark", typeof(string));          // ...and remark / override reason
+            dt.Columns.Add("PumsReading", typeof(decimal));         // the PUMS value an override replaced
+            dt.Columns.Add("IsInvoiced", typeof(bool));             // invoiced this period: notes read-only
             foreach (DataRow r in rows)
             {
                 DataRow d = dt.NewRow();
@@ -3576,6 +3851,13 @@ namespace ServiceContractPhotocopier.MeterReading.OperationForms
                 bool dIsWaive = r.Table.Columns.Contains("IsWaive") && r["IsWaive"] != DBNull.Value && Convert.ToBoolean(r["IsWaive"]);
                 d["IsFlat"] = dIsFlat;
                 d["IsWaive"] = dIsWaive;
+                d["UsageDivisor"] = r.Table.Columns.Contains("UsageDivisor") ? Dec(r["UsageDivisor"]) : 0m;
+                d["UsageDivisorRounding"] = r.Table.Columns.Contains("UsageDivisorRounding") ? S(r["UsageDivisorRounding"]) : "R";
+                d["WaiveQty"] = r.Table.Columns.Contains("WaiveQty") ? Dec(r["WaiveQty"]) : 0m;
+                d["WaiveReason"] = r.Table.Columns.Contains("WaiveReason") ? S(r["WaiveReason"]) : "";
+                d["EntryRemark"] = r.Table.Columns.Contains("EntryRemark") ? S(r["EntryRemark"]) : "";
+                d["PumsReading"] = r.Table.Columns.Contains("PumsReading") ? Dec(r["PumsReading"]) : 0m;
+                d["IsInvoiced"] = S(r["InvoicedDocNo"]).Trim().Length > 0;
 
                 // What ACTUALLY bills, in one sentence — the raw Unit Price / FOC Qty cells alone
                 // mislead the key-in operator whenever a ladder or a deal config takes over.
@@ -3627,6 +3909,11 @@ namespace ServiceContractPhotocopier.MeterReading.OperationForms
                            (ladderNext.Length > 0 ? ", then " + ladderNext + "/copy" : "") +
                            (Convert.ToBoolean(d["TierIncremental"]) ? " - split price by tier" : "");
                 }
+                // 1.5.0.17: a meter that divides its usage says so -- the operator keys a reading and
+                // would otherwise wonder why 5,423 copies show as 678.
+                decimal dDiv = Dec(d["UsageDivisor"]);
+                if (!dIsFlat && ServiceContractPhotocopier.Classes.ScpInvoiceBuilder.IsDivisor(dDiv))
+                    deal = (deal.Length > 0 ? deal + "; " : "") + "usage / " + dDiv.ToString("0.####");
                 d["Deal"] = deal;
                 dt.Rows.Add(d);
             }
@@ -3677,15 +3964,25 @@ namespace ServiceContractPhotocopier.MeterReading.OperationForms
                                 // Manual key-in from the detail form. Skip API rows the user left unchanged.
                                 string grSrc = S(gr["EntrySource"]).ToUpperInvariant();
                                 bool isApi = grSrc == "ONLINE" || grSrc == "OFFLINE";
-                                if (isApi && cv == Dec(gr["CurrentReading"])) continue;
-                                UpsertStaging(cn, tx, imk, year, month, cv, DateTime.Now, "MANUAL", S(gr["TrackingId"]));
-                                gr["CurrentReading"] = cv;
-                                gr["EntrySource"] = "MANUAL";
-                                gr["HasConflict"] = false;
-                                gr["Sel"] = true;
-                                gr["Status"] = "Manual (saved)  " + DateTime.Now.ToString("dd/MM/yyyy");
-                                Recalc(gr);
-                                applied++;
+                                if (!(isApi && cv == Dec(gr["CurrentReading"])))
+                                {
+                                    // 1.5.0.17: a typed reading replacing a PUMS one keeps the PUMS value
+                                    // and its reason (the dialog refused OK without one).
+                                    decimal pums = ServiceContractPhotocopier.Classes.ScpMeterEntryNotes.PumsValue(
+                                        cn, tx, imk, year, month, fv);
+                                    UpsertStaging(cn, tx, imk, year, month, cv, DateTime.Now, "MANUAL", S(gr["TrackingId"]));
+                                    if (pums > 0m && cv != pums)
+                                        ServiceContractPhotocopier.Classes.ScpMeterEntryNotes.Save(cn, tx, imk, year, month,
+                                            S(d["EntryRemark"]).Trim(), pums,
+                                            ServiceContractPhotocopier.Classes.ScpMeterEntryNotes.SOURCE_OVERRIDE);
+                                    gr["CurrentReading"] = cv;
+                                    gr["EntrySource"] = "MANUAL";
+                                    gr["HasConflict"] = false;
+                                    gr["Sel"] = true;
+                                    gr["Status"] = "Manual (saved)  " + DateTime.Now.ToString("dd/MM/yyyy");
+                                    Recalc(gr);
+                                    applied++;
+                                }
                             }
                             else
                             {
@@ -3705,8 +4002,29 @@ namespace ServiceContractPhotocopier.MeterReading.OperationForms
                                     applied++;
                                 }
                             }
+
+                            // 1.5.0.17: the remark, when the dialog changed it. Saved onto the staged
+                            // reading the branches above left in place.
+                            if (Dec(gr["CurrentReading"]) > 0m && S(gr["InvoicedDocNo"]).Trim().Length == 0)
+                            {
+                                string rm = S(d["EntryRemark"]).Trim();
+                                if (rm != S(gr["EntryRemark"]).Trim())
+                                {
+                                    ServiceContractPhotocopier.Classes.ScpMeterEntryNotes.Save(cn, tx, imk, year, month,
+                                        rm, null, ServiceContractPhotocopier.Classes.ScpMeterEntryNotes.SOURCE_REMARK);
+                                    applied++;
+                                }
+                            }
                         }
                         tx.Commit();
+                        // 1.5.0.17: what the rows now carry -- remark, the PUMS value kept -- and the
+                        // waive entries due by their (possibly new) reading dates.
+                        foreach (DataRow gr in rows)
+                        {
+                            if (!gr.Table.Columns.Contains("EntryRemark")) break;
+                            ShowStagedNotes(gr, StagedEntry(D64(gr["ItemMeterKey"]), year, month));
+                        }
+                        RefreshWaives();
                     }
                     catch (Exception ex) { tx.Rollback();
                         XtraMessageBox.Show("Override failed:\r\n" + ex.Message, "Override", MessageBoxButtons.OK, MessageBoxIcon.Error);
@@ -3783,6 +4101,11 @@ namespace ServiceContractPhotocopier.MeterReading.OperationForms
             if (e.Column.FieldName == "TrackingId")
             {
                 SaveInlineReadingRef(V(sender).GetDataRow(e.RowHandle), e.Value);
+                return;
+            }
+            if (e.Column.FieldName == "EntryRemark")
+            {
+                SaveInlineRemark(V(sender).GetDataRow(e.RowHandle));
                 return;
             }
             if (e.Column.FieldName == "CurrentReading" || e.Column.FieldName == "UseMin")
@@ -4130,6 +4453,36 @@ namespace ServiceContractPhotocopier.MeterReading.OperationForms
                             "Key the readings / tick the machines first — a Bill Group is billed as ONE invoice.\r\n" +
                             "Nothing was generated.",
                             "Incomplete bill group", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                        return;
+                    }
+                }
+            }
+
+            // Rental Consolidation: one consolidation is one invoice -- ticking only some of its machines
+            // would split it. Ask first, as the Meter Invoice Run does.
+            List<ServiceContractPhotocopier.Classes.ScpRentalConsol.Gap> consolGaps;
+            try { consolGaps = ServiceContractPhotocopier.Classes.ScpRentalConsol.FindGaps(_dbSetting, visibleRows, genYear, genMonth); }
+            catch (Exception consolEx)
+            {
+                XtraMessageBox.Show("The rental consolidations could not be checked, so nothing was generated:\r\n" + consolEx.Message,
+                    "Rental Consolidation", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+            if (consolGaps.Count > 0)
+            {
+                DialogResult ans = XtraMessageBox.Show(
+                    ServiceContractPhotocopier.Classes.ScpRentalConsol.GapQuestion(consolGaps), "Rental Consolidation",
+                    MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question);
+                if (ans == DialogResult.Cancel) return;
+                if (ans == DialogResult.Yes)
+                {
+                    int notOnList = ServiceContractPhotocopier.Classes.ScpRentalConsol.TickGaps(consolGaps);
+                    if (notOnList > 0)
+                    {
+                        XtraMessageBox.Show(notOnList + (notOnList == 1 ? " machine is" : " machines are") +
+                            " not on this list, so they cannot be included from here. Show them (All tab / clear the filter) " +
+                            "and generate again. Nothing was generated.",
+                            "Rental Consolidation", MessageBoxButtons.OK, MessageBoxIcon.Information);
                         return;
                     }
                 }

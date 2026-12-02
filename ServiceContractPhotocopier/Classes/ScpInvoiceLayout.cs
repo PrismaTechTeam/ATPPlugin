@@ -19,6 +19,13 @@ namespace ServiceContractPhotocopier.Classes
         public List<MeterBillLine> Members = new List<MeterBillLine>();
 
         public bool IsMerged { get { return Members.Count > 1; } }
+
+        /// <summary>The UOM a lump-sum rental row prints with.</summary>
+        public const string LUMP_SUM_UOM = "MTH";
+
+        /// <summary>Every rental of the invoice as ONE row (contract's RentalLumpSum): Qty 1, UOM MTH,
+        /// priced at the machines' rentals added up -- 300 + 300 + 450 prints "1 MTH @ 1,050.00".</summary>
+        public bool IsLumpSum;
         /// <summary>Machines on the row — the "3 UNIT" of a merged rental line.</summary>
         public decimal Units { get { return Members.Count; } }
 
@@ -28,6 +35,14 @@ namespace ServiceContractPhotocopier.Classes
         /// invoices print (Rompin's AMR2607.0087 shows 349,707, the four machines added up).</summary>
         public decimal Current, Last;
         public decimal FocApplied, Usage;
+        /// <summary>1.5.0.17: the members' Current - Last before any divide, added up, and the divisor
+        /// they share (0 = none, or members that disagree). The fold keys meter lines on the meter
+        /// type, which is where the divisor lives, so a row's members always share it.</summary>
+        public decimal RawUsage, UsageDivisor;
+        /// <summary>1.5.0.17: the members' waived copies, added up, and their reasons (distinct, in
+        /// order, joined with "; ").</summary>
+        public decimal WaivedQty;
+        public string WaiveReasons = "";
         /// <summary>The allowance the deal GIVES, which is what the invoice prints. Not the same
         /// number as <see cref="FocApplied"/>: a machine allowed 5,000 free copies that printed
         /// 4,813 used 4,813 of them, and a line reading "Meter FOC Qty : 4813" tells the customer
@@ -173,6 +188,7 @@ namespace ServiceContractPhotocopier.Classes
                 // them -- and the moment the floors differ it lands somewhere else entirely.
                 // A merged minimum or waive is a SUM of separate amounts -- no count, no rate.
                 if (IsMerged && (Leader.IsCommittedMin || Leader.IsWaiveMeter)) return 1m;
+                if (IsLumpSum) return 1m;                                   // one month, the total
                 if (Leader.UseMin || Leader.IsFlat)
                     return Units > 1m ? Units : 1m;
                 // A copy line with nothing left to bill prints nothing to bill. It used to fall
@@ -200,6 +216,7 @@ namespace ServiceContractPhotocopier.Classes
             {
                 if (IsMerged && (Leader.IsCommittedMin || Leader.IsWaiveMeter))
                     return PrintAmount;                                     // qty is 1; see PrintQty
+                if (IsLumpSum) return PrintAmount;                          // qty is 1; see PrintQty
                 bool flat = Leader.UseMin || Leader.IsFlat || Leader.BillCopies <= 0m;
                 if (!IsMerged) return flat ? Leader.Charge : Leader.EffUnitPrice;
 
@@ -245,6 +262,12 @@ namespace ServiceContractPhotocopier.Classes
             {
                 if (Members == null || Members.Count == 0)
                     return Math.Round(PrintQty * PrintUnitPrice, 2, MidpointRounding.AwayFromZero);
+                if (IsLumpSum)
+                {
+                    decimal total = 0m;
+                    foreach (MeterBillLine m in Members) total += m.Charge;
+                    return Math.Round(total, 2, MidpointRounding.AwayFromZero);
+                }
                 // One rate across the row: the line must multiply out, because the reader will do it.
                 if (IsMerged && OneRate
                     && !(Leader.IsCommittedMin || Leader.IsWaiveMeter))
@@ -313,6 +336,7 @@ namespace ServiceContractPhotocopier.Classes
             public char RentalMode = ScpBillingFormat.LINE_ACROSS_MODEL;
             public char MeterMode = ScpBillingFormat.LINE_PER_MACHINE;
             public bool HasFormat;      // false = legacy path, byte-identical to before
+            public bool RentalLump;     // every rental as one row, Qty 1 MTH (new layout only)
         }
 
         /// <summary>
@@ -334,10 +358,18 @@ namespace ServiceContractPhotocopier.Classes
         public static List<ScpFoldedLine> FoldWith(List<MeterBillLine> lines, char rentalMode,
             char meterMode, bool hasFormat, bool legacyRentalFold)
         {
+            return FoldWith(lines, rentalMode, meterMode, hasFormat, legacyRentalFold, false);
+        }
+
+        /// <summary>As above, with the contract's lump-sum rental (every rental as one 1 MTH row).</summary>
+        public static List<ScpFoldedLine> FoldWith(List<MeterBillLine> lines, char rentalMode,
+            char meterMode, bool hasFormat, bool legacyRentalFold, bool rentalLump)
+        {
             List<ScpFoldedLine> result = new List<ScpFoldedLine>();
             if (lines == null || lines.Count == 0) return result;
             ContractLayout lay = new ContractLayout();
             lay.HasFormat = hasFormat;
+            lay.RentalLump = rentalLump && hasFormat;
             lay.RentalMode = rentalMode;
             lay.MeterMode = meterMode;
 
@@ -349,6 +381,7 @@ namespace ServiceContractPhotocopier.Classes
                 ScpFoldedLine grp;
                 if (key != null && byKey.TryGetValue(key, out grp)) { grp.Members.Add(ln); continue; }
                 grp = new ScpFoldedLine(ln);
+                grp.IsLumpSum = IsLumpKey(key);
                 if (key != null) byKey[key] = grp;
                 result.Add(grp);
             }
@@ -422,6 +455,7 @@ namespace ServiceContractPhotocopier.Classes
                 else
                 {
                     grp = new ScpFoldedLine(ln);
+                    grp.IsLumpSum = IsLumpKey(key);
                     if (key != null) byKey[key] = grp;
                     result.Add(grp);
                 }
@@ -548,9 +582,26 @@ namespace ServiceContractPhotocopier.Classes
         /// already agreeing. Setting the group price IS how rentals at different money are made into
         /// one line -- by agreeing what the line costs, not by averaging what it cost.</para>
         /// </summary>
+        private const string LUMP_KEY = "RL|";
+
+        private static bool IsLumpKey(string key)
+        {
+            return key != null && key.StartsWith(LUMP_KEY, StringComparison.Ordinal);
+        }
+
         private static string FoldKey(MeterBillLine ln, ContractLayout lay, bool legacyRentalFold)
         {
             if (ln == null) return null;
+            // Rental Consolidation: on the consolidated invoice the CONSOLIDATION decides how its rentals
+            // print, not each machine's contract. 'M' = one line per machine whatever the contract's
+            // rental group says -- CSSI 3639's two machines share the rental group RENTAL and would
+            // otherwise fold into one line, where Master Accounting prints one line per school.
+            // 'T' = one total line (and one for the waives that give the rent back).
+            if (ln.ConsolKey > 0 && ln.ConsolLineMode != '\0' && !ln.IsCommittedMin && (ln.IsRental || ln.IsWaiveMeter))
+            {
+                if (ln.ConsolLineMode != ScpRentalConsol.LINE_TOTAL) return null;
+                return (ln.IsWaiveMeter ? "RCW|" : "RCT|") + ln.ConsolKey + "|" + (ln.ACItemCode ?? "");
+            }
             // A waive follows its RENTAL. Machines sharing a rental line print one rental row, so the
             // credits against that rental print one row too -- three machines each freeing their own
             // 450 read as one 1,350 off the line they are on, which is the line the customer is looking
@@ -597,6 +648,12 @@ namespace ServiceContractPhotocopier.Classes
                     return "R|" + (ln.MeterTypeCode ?? "") + "|" + (ln.ACItemCode ?? "") + "|" +
                            ln.Charge.ToString("0.####") + "|" + ln.ContractKey;
                 }
+                // Lump sum: every rental of the contract on the invoice is one row, whatever the
+                // machines' groups and prices -- the row carries the total, so different money no
+                // longer splits it. Only the item code still does: a row is one item.
+                if (lay.RentalLump && ln.IsRental)
+                    return LUMP_KEY + ln.ContractKey + "|" + (ln.ACItemCode ?? "");
+
                 if (lay.RentalMode == ScpBillingFormat.LINE_PER_MACHINE) return null;
 
                 // On the new layout the machines decide: in a group, share that group's line; in no
@@ -713,8 +770,11 @@ namespace ServiceContractPhotocopier.Classes
         private static void Aggregate(ScpFoldedLine g)
         {
             g.BillCopies = 0m; g.Current = 0m; g.Last = 0m; g.FocApplied = 0m; g.Usage = 0m;
+            g.RawUsage = 0m; g.UsageDivisor = 0m; g.WaivedQty = 0m; g.WaiveReasons = "";
+            List<string> reasons = new List<string>();
             g.FocAllowed = 0m;
             g.RebateQty = 0m; g.CurDate = null; g.PrevDate = null; g.ChargeTotal = 0m;
+            bool firstDiv = true;
             foreach (MeterBillLine m in g.Members)
             {
                 g.BillCopies += m.BillCopies;
@@ -723,9 +783,19 @@ namespace ServiceContractPhotocopier.Classes
                 g.Current += m.Current;
                 g.Last += m.Last;
                 g.Usage += m.Usage;
+                g.RawUsage += m.RawUsage;
+                decimal mDiv = ScpInvoiceBuilder.IsDivisor(m.UsageDivisor) ? m.UsageDivisor : 0m;
+                if (firstDiv) { g.UsageDivisor = mDiv; firstDiv = false; }
+                else if (g.UsageDivisor != mDiv) g.UsageDivisor = 0m;   // members disagree: say nothing
                 // Copies the ALLOWANCE took, which is not everything missing from BillCopies — the
                 // rebate took its own share and is reported on its own row.
-                decimal foc = m.IsFlat ? m.Foc : (m.Usage - m.BillCopies - m.RebateQty);
+                g.WaivedQty += m.WaivedQty;
+                if (m.WaivedQty > 0m)
+                {
+                    string why = (m.WaiveReason ?? "").Trim();
+                    if (why.Length > 0 && !reasons.Contains(why)) reasons.Add(why);
+                }
+                decimal foc = m.IsFlat ? m.Foc : (m.Usage - m.WaivedQty - m.BillCopies - m.RebateQty);
                 if (foc < 0m) foc = 0m;
                 g.FocApplied += foc;
                 g.FocAllowed += m.Foc > 0m ? m.Foc : foc;
@@ -735,6 +805,7 @@ namespace ServiceContractPhotocopier.Classes
                 if (m.LastDate.HasValue && (!g.PrevDate.HasValue || m.LastDate.Value < g.PrevDate.Value))
                     g.PrevDate = m.LastDate;
             }
+            g.WaiveReasons = string.Join("; ", reasons.ToArray());
         }
 
         /// <summary>The contract-level modes for every contract the lines touch, in one query.</summary>
@@ -784,6 +855,19 @@ namespace ServiceContractPhotocopier.Classes
                 }
             }
             catch { }   // older book without the v14 columns -> every contract stays legacy
+            // Asked on its own, so a book without the v21 column loses only this and not the layouts.
+            try
+            {
+                DataTable lump = db.GetDataTable(
+                    "SELECT ContractKey FROM dbo.zSCP2_Contract WHERE ISNULL(RentalLumpSum,'N') = 'Y' " +
+                    "AND ISNULL(UseNewLayout,'N') = 'Y' AND ContractKey IN (" + inList + ")", false);
+                foreach (DataRow r in lump.Rows)
+                {
+                    ContractLayout lay;
+                    if (map.TryGetValue(Convert.ToInt64(r["ContractKey"]), out lay)) lay.RentalLump = true;
+                }
+            }
+            catch { }
             return map;
         }
 

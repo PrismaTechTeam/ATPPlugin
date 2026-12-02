@@ -15,7 +15,7 @@ namespace ServiceContractPhotocopier.Classes
     {
         private const string PLUGIN_GUID = "6A996121-169E-4D35-AEED-58CFBB1386B7";
         private const string PLUGIN_NAME = "Service Contract Photocopier";
-        private const string PLUGIN_VERSION = "1.5.0.10";
+        private const string PLUGIN_VERSION = "1.5.0.17";
         private const string PLUGIN_CONTACT = "support@ruisin.local";
 
         public PluginMain()
@@ -58,6 +58,10 @@ namespace ServiceContractPhotocopier.Classes
             // anywhere in AutoCount alerts (and rolls back) IMMEDIATELY, not on next screen load.
             try { ScpCnWatcher.Start(e.DBSetting); } catch { }
 
+            // Plug-in auto-update: a newer release on S3 is installed into the book, and the user
+            // is told to log out and in again (Accounting.exe only -- see ScpPluginUpdater).
+            try { ScpPluginUpdater.Start(e.DBSetting, PLUGIN_VERSION); } catch { }
+
             return true;
         }
 
@@ -65,6 +69,7 @@ namespace ServiceContractPhotocopier.Classes
         {
             // AccessRightMap entries are process-wide; nothing to undo here.
             try { ScpCnWatcher.Stop(); } catch { }
+            try { ScpPluginUpdater.Stop(); } catch { }
         }
 
         private static void RegisterAccessRights()
@@ -162,6 +167,19 @@ namespace ServiceContractPhotocopier.Classes
             Add(AccessRightsConsts.CMD_OPEN_SCP_SETUP_STRATEGY, "OPEN SETUP STRATEGY MAINTENANCE");
             Add(AccessRightsConsts.CMD_SHOW_SCP_RENTAL_MAINT, "SHOW RENTAL MAINTENANCE");
             Add(AccessRightsConsts.CMD_OPEN_SCP_RENTAL_MAINT, "OPEN RENTAL MAINTENANCE");
+
+            // --- Rental Consolidation ---
+            Add(AccessRightsConsts.CMD_SHOW_SCP_RENTAL_CONSOL, "RENTAL CONSOLIDATION SHOW");
+            Add(AccessRightsConsts.CMD_EDIT_SCP_RENTAL_CONSOL, "RENTAL CONSOLIDATION EDIT");
+
+            // --- Meter billing ---
+            Add(AccessRightsConsts.CMD_SCP_WAIVE_METER_USAGE, "WAIVE METER USAGE");
+
+            // --- Service Contract: renew in place ---
+            Add(AccessRightsConsts.CMD_SCP_RENEW_CONTRACT, "RENEW CONTRACT");
+
+            // --- Service Contract: replace a machine (the old one stays in the contract) ---
+            Add(AccessRightsConsts.CMD_SCP_REPLACE_MACHINE, "REPLACE MACHINE");
 
             // --- Service Option ---
             Add(AccessRightsConsts.CMD_SHOW_SCP_OPTION, "SHOW SERVICE OPTION");

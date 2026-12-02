@@ -94,10 +94,10 @@ namespace ServiceContractPhotocopier.ServiceContract.OperationForms
                 try { dpi = this.DeviceDpi; } catch { }
                 AutoCount.Images.IAutoCountImage img =
                     AutoCount.Images.ImageHelper.GetAutoCountImage(new SizeF(dpi, dpi));
-                SetIcon(this.BtnRefresh, img.GetLargeImage_Refresh());
-                SetIcon(this.BtnGenerateReady, img.GetLargeImage_New());
-                SetIcon(this.BtnGenerateThis, img.GetLargeImage_New());
-                SetIcon(this.BtnOpenContract, img.GetLargeImage_Inquiry());
+                SetIcon(this.BtnRefresh, ServiceContractPhotocopier.Classes.ScpImage.Get(img, "GetLargeImage_Refresh"));
+                SetIcon(this.BtnGenerateReady, ServiceContractPhotocopier.Classes.ScpImage.Get(img, "GetLargeImage_New"));
+                SetIcon(this.BtnGenerateThis, ServiceContractPhotocopier.Classes.ScpImage.Get(img, "GetLargeImage_New"));
+                SetIcon(this.BtnOpenContract, ServiceContractPhotocopier.Classes.ScpImage.Get(img, "GetLargeImage_Inquiry"));
             }
             catch { }
             try

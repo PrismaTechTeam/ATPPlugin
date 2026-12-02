@@ -148,6 +148,8 @@ namespace ServiceContractPhotocopier.Classes
             RunDDL(dbsetting, "02_Update_zSCP2_MeterReadingLog_v3_Pricing.sql", asm);
             // Reading log v4: strategy code + human-readable strategy outcome per event.
             RunDDL(dbsetting, "02_Update_zSCP2_MeterReadingLog_v4_Strategy.sql", asm);
+            // Reading log v5 (1.5.0.17): waived qty + reason, remark, billed qty, who.
+            RunDDL(dbsetting, "02_Update_zSCP2_MeterReadingLog_v5_Waive.sql", asm);
             // API connection profiles (Plugin Option > API tab), seeded Production + Local Mock.
             RunIfTableMissing(dbsetting, "zSCP2_ApiProfile",            "02_CreateTable_zSCP2_ApiProfile.sql", asm);
             // Add Invoiced stamp columns (billing-period duplicate guard). Idempotent.
@@ -209,6 +211,8 @@ namespace ServiceContractPhotocopier.Classes
             RunDDL(dbsetting, "02_Update_zSCP2_ItemMeter_v5_WaiveConfig.sql", asm);
             // Per-type default Role (RENTAL/WAIVE/COMMIT/BK/CL/NA) auto-filled on type pick.
             RunDDL(dbsetting, "02_Update_zSCP_MeterType_v3_DefaultRole.sql", asm);
+            // 1.5.0.17: "divide usage by N" (plotters counted in A4, billed per A1) + its rounding.
+            RunDDL(dbsetting, "02_Update_zSCP_MeterType_v4_UsageDivisor.sql", asm);
             // Role column widened CHAR(2) -> VARCHAR(10) for the new role values.
             RunDDL(dbsetting, "02_Update_zSCP2_ItemMeter_v6_WideRole.sql", asm);
             // v7: partial waive in RM (threshold reached -> RM amount off) + one-time % backfill.
@@ -238,6 +242,9 @@ namespace ServiceContractPhotocopier.Classes
             RunDDL(dbsetting, "02_Update_zSCP2_Contract_v17_ShowUnits.sql", asm);
             // Black and colour group on their own, apart from the rental.
             RunDDL(dbsetting, "02_Update_zSCP2_Item_v14_MeterGroup.sql", asm);
+            // v15 (27/11): Replace Machine -- the old machine stays in the contract, inactive from the replace date;
+            // the new one carries ReplacesItemKey + ReplacedDate (ScpMachineReplace).
+            RunDDL(dbsetting, "02_Update_zSCP2_Item_v15_Replace.sql", asm);
             // A line carries a price for each charge, plus its minimum and its waive.
             RunDDL(dbsetting, "02_Update_zSCP2_ContractRentalPrice_v3_LineTerms.sql", asm);
             // v4: a group can carry its OWN tier bands, which are longer than a code.
@@ -255,6 +262,17 @@ namespace ServiceContractPhotocopier.Classes
             // A reading date the operator typed themselves says so, so the next fetch does not
             // quietly stamp its own date over it.
             RunDDL(dbsetting, "02_Update_zSCP2_MeterEntry_v8_ReadingDateEdited.sql", asm);
+            // 1.5.0.17: a period's reading carries a waive (qty + reason), a remark / PUMS override
+            // reason, the PUMS value it replaced, and who changed them.
+            RunDDL(dbsetting, "02_Update_zSCP2_MeterEntry_v9_WaiveRemark.sql", asm);
+            // 1.5.0.17: dated waive entries per meter (entered when the technician reports them).
+            RunIfTableMissing(dbsetting, "zSCP2_MeterWaive",            "02_CreateTable_zSCP2_MeterWaive.sql", asm);
+            // Rental Consolidation: several machines' RENTAL on one invoice to one customer (PPD MERSING),
+            // while each machine's copies stay on its own contract's invoice. Members after the header.
+            RunIfTableMissing(dbsetting, "zSCP2_RentalConsol",          "02_CreateTable_zSCP2_RentalConsol.sql", asm);
+            RunIfTableMissing(dbsetting, "zSCP2_RentalConsolItem",      "02_CreateTable_zSCP2_RentalConsolItem.sql", asm);
+            // Renew a contract in place: the old and new rental terms of every renewal (ScpContractRenewal).
+            RunIfTableMissing(dbsetting, "zSCP2_ContractRenewal",       "02_CreateTable_zSCP2_ContractRenewal.sql", asm);
             // The billing sequence: where this book's months of a contract start, and the months
             // deliberately not billed.
             RunDDL(dbsetting, "02_Update_zSCP2_Contract_v18_BillFrom.sql", asm);
@@ -262,6 +280,10 @@ namespace ServiceContractPhotocopier.Classes
             RunDDL(dbsetting, "02_Update_zSCP2_Contract_v19_TierMode.sql", asm);
             // ATP-10: a contract bills its rental with the month's copies (A) or a month ahead (P).
             RunDDL(dbsetting, "02_Update_zSCP2_Contract_v20_RentalBasis.sql", asm);
+            // 21/10: the rental can print as one lump-sum line, Qty 1 MTH at the machines' total.
+            RunDDL(dbsetting, "02_Update_zSCP2_Contract_v21_RentalLumpSum.sql", asm);
+            // 2/11: the meter readings under a charge can be left off the invoice.
+            RunDDL(dbsetting, "02_Update_zSCP2_Contract_v22_ShowReadings.sql", asm);
             // ATP-3, 26/9: tier pricing moves from the contract onto each meter (copied from v19 once).
             RunDDL(dbsetting, "02_Update_zSCP2_ItemMeter_v9_TierMode.sql", asm);
             // ... and free copies move out of the ladders into the meters' Free Qty.

@@ -175,6 +175,14 @@
     <Compile Include="Classes\ScpInvoiceLayout.cs" />
     <Compile Include="Classes\MeterInvoiceGenerator.cs" />
     <Compile Include="Classes\ScpMeterReadingLog.cs" />
+    <Compile Include="Classes\ScpMeterEntryNotes.cs" />
+    <Compile Include="Classes\ScpMeterWaive.cs" />
+    <Compile Include="Classes\ScpRentalConsol.cs" />
+    <Compile Include="Classes\ScpContractRenewal.cs" />
+    <Compile Include="Classes\ScpMachineReplace.cs" />
+    <Compile Include="Meter Reading\Operation Forms\MeterWaiveEntry_Form.cs">
+      <SubType>Form</SubType>
+    </Compile>
     <Compile Include="Classes\ScpContractAudit.cs" />
     <Compile Include="Classes\ScpRentalGroupPrice.cs" />
     <Compile Include="Classes\ScpStrategy.cs" />
@@ -266,6 +274,8 @@
     <Compile Include="Meter Reading\Services\JsonPasteMeterReadingApiClient.cs" />
     <Compile Include="Classes\ScpCreditNoteBuilder.cs" />
     <Compile Include="Classes\ScpCnWatcher.cs" />
+    <Compile Include="Classes\ScpPluginUpdater.cs" />
+    <Compile Include="Classes\ScpImage.cs" />
     <Compile Include="Meter Reading\Services\MeterReadingApiClientFactory.cs" />
     <Compile Include="Service Contract\Operation Forms\zSCP2_ServiceItemLst_Form.cs">
       <SubType>Form</SubType>
@@ -323,6 +333,30 @@
     </Compile>
     <Compile Include="Service Contract\Operation Forms\BillGroupAssign_Form.Designer.cs">
       <DependentUpon>BillGroupAssign_Form.cs</DependentUpon>
+    </Compile>
+    <Compile Include="Service Contract\Operation Forms\RentalConsolLst_Form.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="Service Contract\Operation Forms\RentalConsolLst_Form.Designer.cs">
+      <DependentUpon>RentalConsolLst_Form.cs</DependentUpon>
+    </Compile>
+    <Compile Include="Service Contract\Operation Forms\RentalConsolEdit_Form.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="Service Contract\Operation Forms\RentalConsolEdit_Form.Designer.cs">
+      <DependentUpon>RentalConsolEdit_Form.cs</DependentUpon>
+    </Compile>
+    <Compile Include="Service Contract\Operation Forms\ContractRenew_Form.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="Service Contract\Operation Forms\ContractRenew_Form.Designer.cs">
+      <DependentUpon>ContractRenew_Form.cs</DependentUpon>
+    </Compile>
+    <Compile Include="Service Contract\Operation Forms\ReplaceMachine_Form.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="Service Contract\Operation Forms\ReplaceMachine_Form.Designer.cs">
+      <DependentUpon>ReplaceMachine_Form.cs</DependentUpon>
     </Compile>
     <Compile Include="Service Contract\Operation Forms\BillingStart_Form.cs">
       <SubType>Form</SubType>
@@ -1031,6 +1065,13 @@
     <EmbeddedResource Include="SQL\02_Update_zSCP_MeterType_v2_RentalWaive.sql" />
     <EmbeddedResource Include="SQL\02_Update_zSCP2_ItemMeter_v5_WaiveConfig.sql" />
     <EmbeddedResource Include="SQL\02_Update_zSCP_MeterType_v3_DefaultRole.sql" />
+    <EmbeddedResource Include="SQL\02_Update_zSCP_MeterType_v4_UsageDivisor.sql" />
+    <EmbeddedResource Include="SQL\02_Update_zSCP2_MeterEntry_v9_WaiveRemark.sql" />
+    <EmbeddedResource Include="SQL\02_Update_zSCP2_MeterReadingLog_v5_Waive.sql" />
+    <EmbeddedResource Include="SQL\02_CreateTable_zSCP2_MeterWaive.sql" />
+    <EmbeddedResource Include="SQL\02_CreateTable_zSCP2_RentalConsol.sql" />
+    <EmbeddedResource Include="SQL\02_CreateTable_zSCP2_RentalConsolItem.sql" />
+    <EmbeddedResource Include="SQL\02_CreateTable_zSCP2_ContractRenewal.sql" />
     <EmbeddedResource Include="SQL\02_Update_zSCP2_ItemMeter_v6_WideRole.sql" />
     <EmbeddedResource Include="SQL\02_Update_zSCP2_ItemMeter_v7_WaivePartialRM.sql" />
     <EmbeddedResource Include="SQL\02_Update_zSCP2_ItemMeter_v8_CommitScope.sql" />
@@ -1057,6 +1098,7 @@
     <EmbeddedResource Include="SQL\02_Update_zSCP2_Contract_v16_ShowModelSerial.sql" />
     <EmbeddedResource Include="SQL\02_Update_zSCP2_Contract_v17_ShowUnits.sql" />
     <EmbeddedResource Include="SQL\02_Update_zSCP2_Item_v14_MeterGroup.sql" />
+    <EmbeddedResource Include="SQL\02_Update_zSCP2_Item_v15_Replace.sql" />
     <EmbeddedResource Include="SQL\02_Update_zSCP2_ContractRentalPrice_v3_LineTerms.sql" />
     <EmbeddedResource Include="SQL\02_Update_zSCP2_ContractRentalPrice_v4_GroupLadder.sql" />
     <EmbeddedResource Include="SQL\02_CreateTable_zSCP2_BookIdentity.sql" />
@@ -1067,6 +1109,8 @@
     <EmbeddedResource Include="SQL\02_Update_zSCP2_MeterEntry_v8_ReadingDateEdited.sql" />
     <EmbeddedResource Include="SQL\02_Update_zSCP2_Contract_v19_TierMode.sql" />
     <EmbeddedResource Include="SQL\02_Update_zSCP2_Contract_v20_RentalBasis.sql" />
+    <EmbeddedResource Include="SQL\02_Update_zSCP2_Contract_v21_RentalLumpSum.sql" />
+    <EmbeddedResource Include="SQL\02_Update_zSCP2_Contract_v22_ShowReadings.sql" />
     <EmbeddedResource Include="SQL\02_Update_zSCP_MeterMultiPriceItem_v2_FreeBandToFreeQty.sql" />
     <EmbeddedResource Include="SQL\02_Update_zSCP2_Contract_v18_BillFrom.sql" />
     <EmbeddedResource Include="SQL\02_CreateTable_zSCP2_ContractPeriodSkip.sql" />
@@ -1294,6 +1338,18 @@
     </EmbeddedResource>
     <EmbeddedResource Include="Service Contract\Operation Forms\zSCP2_GenerateFromSerial_Form.resx">
       <DependentUpon>zSCP2_GenerateFromSerial_Form.cs</DependentUpon>
+    </EmbeddedResource>
+    <EmbeddedResource Include="Service Contract\Operation Forms\RentalConsolLst_Form.resx">
+      <DependentUpon>RentalConsolLst_Form.cs</DependentUpon>
+    </EmbeddedResource>
+    <EmbeddedResource Include="Service Contract\Operation Forms\RentalConsolEdit_Form.resx">
+      <DependentUpon>RentalConsolEdit_Form.cs</DependentUpon>
+    </EmbeddedResource>
+    <EmbeddedResource Include="Service Contract\Operation Forms\ContractRenew_Form.resx">
+      <DependentUpon>ContractRenew_Form.cs</DependentUpon>
+    </EmbeddedResource>
+    <EmbeddedResource Include="Service Contract\Operation Forms\ReplaceMachine_Form.resx">
+      <DependentUpon>ReplaceMachine_Form.cs</DependentUpon>
     </EmbeddedResource>
     <EmbeddedResource Include="Service Contract\Operation Forms\BillGroupAssign_Form.resx">
       <DependentUpon>BillGroupAssign_Form.cs</DependentUpon>

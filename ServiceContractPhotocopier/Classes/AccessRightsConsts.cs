@@ -108,6 +108,28 @@ namespace ServiceContractPhotocopier.Classes
         public const string CMD_SHOW_SCP_RENTAL_MAINT = nameof(CMD_SHOW_SCP_RENTAL_MAINT);
         public const string CMD_OPEN_SCP_RENTAL_MAINT = nameof(CMD_OPEN_SCP_RENTAL_MAINT);
 
+        // ---- Meter billing: waive copies (1.5.0.17) ----
+        // Taking copies off a month's bill is money, so it is its own right: without it the Waive
+        // Qty / Waive Reason cells on the billing screens stay read-only.
+        public const string CMD_SCP_WAIVE_METER_USAGE = nameof(CMD_SCP_WAIVE_METER_USAGE);
+
+        // ---- Rental Consolidation ----
+        // SHOW opens the list (and a consolidation read-only); EDIT may add, change and delete them --
+        // a consolidation decides which customer a machine's rent is billed to.
+        public const string CMD_SHOW_SCP_RENTAL_CONSOL = nameof(CMD_SHOW_SCP_RENTAL_CONSOL);
+        public const string CMD_EDIT_SCP_RENTAL_CONSOL = nameof(CMD_EDIT_SCP_RENTAL_CONSOL);
+
+        // ---- Renew a contract (same contract, new rental terms) ----
+        // Renewing rewrites a machine's rental meter (type, price, N, start) and the contract's
+        // expiry, so it is its own right: without it the contract screen does not show "Renew...".
+        public const string CMD_SCP_RENEW_CONTRACT = nameof(CMD_SCP_RENEW_CONTRACT);
+
+        // ---- Replace a machine in a contract (27/11) ----
+        // Replacing sets a machine inactive, adds the one that takes its place with the old one's terms and moves its
+        // Rental Consolidation membership, so it is its own right: without it the machine grid's "Replace Machine..."
+        // is disabled.
+        public const string CMD_SCP_REPLACE_MACHINE = nameof(CMD_SCP_REPLACE_MACHINE);
+
         // ---- Service Option ----
         public const string CMD_SHOW_SCP_OPTION = nameof(CMD_SHOW_SCP_OPTION);
         public const string CMD_OPEN_SCP_OPTION = nameof(CMD_OPEN_SCP_OPTION);

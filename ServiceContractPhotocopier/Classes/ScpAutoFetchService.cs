@@ -52,7 +52,10 @@ namespace ServiceContractPhotocopier.Classes
             DataTable days = _db.GetDataTable(
                 "SELECT DISTINCT COALESCE(i.BillingDayOverride, c.BillingDay) AS d " +
                 "FROM dbo.zSCP2_Item i JOIN dbo.zSCP2_Contract c ON c.ContractKey = i.ContractKey " +
-                "WHERE i.Inactive='N' AND c.Inactive='N' " +
+                // Replace Machine: the machine replaced this month still has its final reading to take; the one that
+                // replaced it is read from next month (its own initial reading is the start).
+                "WHERE " + ScpMachineReplace.LiveItemSql(_db, "i", year, month) + " AND c.Inactive='N' AND " +
+                ScpMachineReplace.WindowSql(_db, "i", year, month) + " " +
                 // Expired machines (expiry before this month) stopped billing — stop fetching them too.
                 "AND (COALESCE(i.ServiceExpiryDate, c.ServiceExpiryDate) IS NULL " +
                 "  OR COALESCE(i.ServiceExpiryDate, c.ServiceExpiryDate) >= DATEFROMPARTS(YEAR(GETDATE()), MONTH(GETDATE()), 1))", false);
@@ -103,7 +106,10 @@ namespace ServiceContractPhotocopier.Classes
                 "FROM dbo.zSCP2_ItemMeter m " +
                 "JOIN dbo.zSCP2_Item i ON i.ItemKey = m.ItemKey " +
                 "JOIN dbo.zSCP2_Contract c ON c.ContractKey = i.ContractKey " +
-                "WHERE m.MeterRole IN ('BK','CL') AND i.Inactive='N' AND c.Inactive='N' " +
+                "WHERE m.MeterRole IN ('BK','CL') AND " + ScpMachineReplace.LiveItemSql(_db, "i", year, month) + " AND c.Inactive='N' AND " +
+                ScpMachineReplace.WindowSql(_db, "i", year, month) + " " +
+                // ...but not a replaced machine: its final reading is the one taken at the swap (keyed), never a later PUMS value
+                "AND " + ScpMachineReplace.NotReplacedSql(_db, "i") + " " +
                 // Expired machines (expiry before this month) stopped billing — stop fetching them too.
                 "AND (COALESCE(i.ServiceExpiryDate, c.ServiceExpiryDate) IS NULL " +
                 "  OR COALESCE(i.ServiceExpiryDate, c.ServiceExpiryDate) >= DATEFROMPARTS(YEAR(GETDATE()), MONTH(GETDATE()), 1)) " +

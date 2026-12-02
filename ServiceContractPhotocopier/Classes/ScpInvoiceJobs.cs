@@ -141,6 +141,9 @@ namespace ServiceContractPhotocopier.Classes
                 ln.ItemKey = itemKey;
                 ln.ContractKey = contractKey;
                 ln.ItemMeterKey = D64(r["ItemMeterKey"]);
+                // Rental Consolidation: a member machine's rental / waive row says which one (moved at the end).
+                ln.ConsolKey = r.Table.Columns.Contains(ServiceContractPhotocopier.Classes.ScpRentalConsol.COL_KEY)
+                    ? D64(r[ServiceContractPhotocopier.Classes.ScpRentalConsol.COL_KEY]) : 0L;
                 ln.ContractNo = S(r["ContractNo"]);
                 ln.ItemNo = S(r["ServiceItemNo"]);
                 ln.DebtorCode = S(r["DebtorCode"]);
@@ -162,6 +165,10 @@ namespace ServiceContractPhotocopier.Classes
                 ln.Foc = Dec(r["FOCQty"]);
                 ln.RebatePct = Dec(r["RebatePct"]);
                 ln.MultiPriceCode = S(r["MultiPriceCode"]);
+                // 1.5.0.17: the meter type's "divide usage by N" -- before ComputeCharge, which uses it.
+                ServiceContractPhotocopier.Classes.ScpInvoiceBuilder.ReadDivisor(ln, r);
+                // ...and the period's waive + remark (zSCP2_MeterEntry), also before ComputeCharge.
+                ServiceContractPhotocopier.Classes.ScpInvoiceBuilder.ReadWaive(ln, r);
                 ln.FocResetCount = FocResetCountFor(r, genYear, genMonth);
                 ln.IsFlat = r["IsFlat"] != DBNull.Value && Convert.ToBoolean(r["IsFlat"]);
                 // Charge via the SAME engine the grid used, so the invoice matches the preview exactly
@@ -190,6 +197,7 @@ namespace ServiceContractPhotocopier.Classes
                 ln.ShowModel = r["ShowModel"] == DBNull.Value || Convert.ToBoolean(r["ShowModel"]);
                 ln.ShowSerial = r["ShowSerial"] == DBNull.Value || Convert.ToBoolean(r["ShowSerial"]);
                 ln.ShowUnits = r["ShowUnits"] == DBNull.Value || Convert.ToBoolean(r["ShowUnits"]);
+                ln.ShowReadings = !r.Table.Columns.Contains("ShowReadings") || r["ShowReadings"] == DBNull.Value || Convert.ToBoolean(r["ShowReadings"]);
                 string mls = S(r["MachineLineShows"]).Trim();
                 ln.MachineLineShows = mls.Length > 0 ? char.ToUpperInvariant(mls[0])
                     : ServiceContractPhotocopier.Classes.ScpBillingFormat.MACHINE_LINE_BOTH;
@@ -373,6 +381,39 @@ namespace ServiceContractPhotocopier.Classes
                 return null;
             }
 
+            // Rental Consolidation -- LAST, once every rule above has worked each rental out by its own
+            // contract (price, n/N, accrual / prepayment, free months, waive target, expiry). It only
+            // moves the finished rental lines of the member machines, with the waive lines that give
+            // that rent back, onto one invoice per consolidation to the consolidation's customer; the
+            // copies and the minimums stay on the machine's own contract invoice. A job it empties is
+            // dropped. If the consolidations cannot be read the run stops: billing those rentals to
+            // each machine's own customer instead would send them to the wrong people.
+            // A rental whose terms depend on the machine's copies (a waive by target, a waive-target or
+            // committed-minimum rule) can only be decided with those copies in the same run. Billed on
+            // the consolidated invoice without them, the waive would not fire and a minimum would be
+            // topped up on a rental-only invoice -- so the run stops instead.
+            List<string> needCopies = ConsolNeedsCopies(jobs, runStrats);
+            if (needCopies.Count > 0)
+            {
+                blockTitle = "Rental Consolidation";
+                blockMessage = "These machines are in a rental consolidation, and their rental depends on their copies " +
+                    "(a waive by target or a committed minimum), which are not in this run:" + Environment.NewLine + Environment.NewLine +
+                    string.Join(Environment.NewLine, needCopies.ToArray()) + Environment.NewLine + Environment.NewLine +
+                    "Key in their readings and generate the consolidated invoice together with their own invoices. Nothing was generated.";
+                return null;
+            }
+            try
+            {
+                ServiceContractPhotocopier.Classes.ScpRentalConsol.Consolidate(db, jobs, allRows, genYear, genMonth);
+            }
+            catch (Exception consolEx)
+            {
+                blockTitle = "Rental Consolidation";
+                blockMessage = "The rental consolidations could not be applied - generation ABORTED, no invoice was created." +
+                    Environment.NewLine + Environment.NewLine + consolEx.Message;
+                return null;
+            }
+
             // Offline readings reference their monthly report by TrackingId — when any line in a job
             // has one, the invoice's Reference No becomes the job's DISTINCT ids, comma-joined in line
             // order ("MR-260724-041, MR-260724-052"). IV.RefDocNo is nvarchar(30): only as many WHOLE
@@ -390,6 +431,8 @@ namespace ServiceContractPhotocopier.Classes
             }
             foreach (MeterInvoiceGenerator.InvoiceJob jbT in jobs.Values)
             {
+                // A consolidated rental invoice carries the consolidation's own Ref (its RefNo / code).
+                if (jbT.ConsolKey > 0) continue;
                 List<string> tids = new List<string>();
                 foreach (MeterBillLine lT in jbT.Lines)
                 {
@@ -412,6 +455,7 @@ namespace ServiceContractPhotocopier.Classes
             // Progress dialog shows WHICH MACHINE(S) are being billed — service item nos, not the contract.
             foreach (MeterInvoiceGenerator.InvoiceJob jb in jobs.Values)
             {
+                if (jb.ConsolKey > 0) continue;   // a consolidation is called by its name ("PPD MERSING")
                 List<string> nos = new List<string>();
                 foreach (MeterBillLine l2 in jb.Lines)
                     if (!string.IsNullOrEmpty(l2.ItemNo) && !nos.Contains(l2.ItemNo)) nos.Add(l2.ItemNo);
@@ -470,7 +514,7 @@ private static void ApplyGroupLimit(Dictionary<string, MeterInvoiceGenerator.Inv
                         if (members.Count == 0) continue;
                         // Total RAW usage of the group; the pool frees min(LimitQty, total usage).
                         decimal totalUsage = 0m;
-                        foreach (MeterBillLine l in members) totalUsage += l.Usage;
+                        foreach (MeterBillLine l in members) totalUsage += l.Usage - l.WaivedQty;   // waived copies are not pooled
                         if (totalUsage <= 0m) continue;
                         decimal poolUsed = Math.Min(rule.LimitQty, totalUsage);
 
@@ -482,9 +526,9 @@ private static void ApplyGroupLimit(Dictionary<string, MeterInvoiceGenerator.Inv
                             MeterBillLine l = members[i];
                             decimal share = (i == members.Count - 1)
                                 ? poolUsed - allocated
-                                : Math.Round(poolUsed * l.Usage / totalUsage, 0, MidpointRounding.AwayFromZero);
+                                : Math.Round(poolUsed * (l.Usage - l.WaivedQty) / totalUsage, 0, MidpointRounding.AwayFromZero);
                             if (share < 0m) share = 0m;
-                            if (share > l.Usage) share = l.Usage;   // never free more than this machine printed
+                            if (share > l.Usage - l.WaivedQty) share = l.Usage - l.WaivedQty;   // never free more than this machine billed
                             allocated += share;
                             l.Foc = share;   // REPLACE per-meter FOC with the group pool share
                             ServiceContractPhotocopier.Classes.ScpInvoiceBuilder.ComputeCharge(l, ladders);
@@ -743,6 +787,36 @@ private static Dictionary<long, string> BuildContractSnapshots(HashSet<long> cks
             int n = r.Table.Columns.Contains("FOCResetN") && r["FOCResetN"] != DBNull.Value ? Convert.ToInt32(r["FOCResetN"]) : 0;
             int periodDays = System.DateTime.DaysInMonth(year, month);
             return ServiceContractPhotocopier.Classes.ScpMultiPrice.FocResetCount(unit, n, periodDays);
+        }
+
+/// <summary>Machines on their way to a rental consolidation whose rental is decided by their copies --
+        /// a waive meter by target, or a waive-target / committed-minimum rule of their contract -- while the
+        /// run has none of their copies. "CSSI 00002104 (PPD MERSING)" each.</summary>
+        private static List<string> ConsolNeedsCopies(Dictionary<string, MeterInvoiceGenerator.InvoiceJob> jobs,
+            Dictionary<long, StrategyDef> strats)
+        {
+            HashSet<long> withCopies = new HashSet<long>();
+            HashSet<long> tied = new HashSet<long>();
+            Dictionary<long, string> nameOf = new Dictionary<long, string>();
+            foreach (MeterInvoiceGenerator.InvoiceJob jb in jobs.Values)
+                foreach (MeterBillLine l in jb.Lines)
+                {
+                    if (!l.IsFlat) withCopies.Add(l.ItemKey);
+                    if (!ServiceContractPhotocopier.Classes.ScpRentalConsol.LineMoves(l)) continue;
+                    if (!nameOf.ContainsKey(l.ItemKey)) nameOf[l.ItemKey] = l.ItemNo;
+                    if (l.IsWaiveMeter && (l.WaiveTargetAmount > 0m || l.WaivePartialThreshold > 0m)) tied.Add(l.ItemKey);
+                    StrategyDef sd;
+                    if (strats != null && strats.TryGetValue(l.ContractKey, out sd))
+                        foreach (StrategyRule rule in sd.Rules)
+                            if ((rule.Kind == ServiceContractPhotocopier.Classes.ScpStrategy.TYPE_WAIVE_TARGET
+                                 || rule.Kind == ServiceContractPhotocopier.Classes.ScpStrategy.TYPE_COMMIT_MIN)
+                                && (rule.ServiceItemKeys.Count == 0 || rule.ServiceItemKeys.Contains(l.ItemKey)))
+                                tied.Add(l.ItemKey);
+                }
+            List<string> list = new List<string>();
+            foreach (long k in tied) if (!withCopies.Contains(k)) list.Add(nameOf.ContainsKey(k) ? nameOf[k] : "machine " + k);
+            list.Sort(StringComparer.OrdinalIgnoreCase);
+            return list;
         }
 
 private static HashSet<long> ItemsWithWaiveMeters(Dictionary<string, MeterInvoiceGenerator.InvoiceJob> jobs)

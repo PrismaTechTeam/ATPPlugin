@@ -516,7 +516,7 @@ namespace ServiceContractPhotocopier.Classes
                 " AND (COALESCE(i.ServiceExpiryDate, c.ServiceExpiryDate) IS NULL " +
                 "OR COALESCE(i.ServiceExpiryDate, c.ServiceExpiryDate) >= DATEFROMPARTS(" + year + "," + month + ",1)) ";
             DataTable rows = ScpBillingRows.Load(db, year, month,
-                "ISNULL(i.Inactive,'N') = 'N' AND ISNULL(c.Inactive,'N') = 'N'", "",
+                ScpMachineReplace.LiveItemSql(db, "i", year, month) + " AND ISNULL(c.Inactive,'N') = 'N'", "",
                 " AND c.ContractKey = " + row.LocalKey + " ", expiryFilter, out ladders);
             // Same order as the Meter Invoice Run: staged readings, the agreed line prices, then the
             // flat charges fill themselves in at those prices.
