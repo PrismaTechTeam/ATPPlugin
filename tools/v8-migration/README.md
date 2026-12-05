@@ -7,7 +7,7 @@ Python runs as `python -I <script>` (openpyxl + pyodbc); every script re-creates
 |---|---|---|
 | 1 | `01_load_raw.py` | V8 (192.168.1.92:3309, read-only), Jean's 18/11 workbook, the client's `ATP METER 20261119.xlsx`, our stock-code workbook (decision B), the Oct-2026 invoice-format workbook and read-only copies of AED_ATPNEW masters + the MR2610 invoices → `raw_*` |
 | 1b | `01b_load_pums.py` | the client's "DATA PUMS OR MANUAL METER" sheet → `raw_cust_pums` (each machine's September / October PUMS reading). Needed by 02a. |
-| 2a | `02a_stage.sql` | `stg_cssi` (2,202 active CSSI), `stg_cust`, the October line ↔ meter links (`stg_oct_line`, `stg_oct_link`), `stg_meter` (5,092 rows with V8 values, Jean's code, target machine), `stg_flag` |
+| 2a | `02a_stage.sql` | `stg_cssi` (Master's active service items: 2,258 on 04/12, + `stg_cssi_held` 102 new ones with no meters yet), `stg_cust`, the October line ↔ meter links (`stg_oct_line`, `stg_oct_link`), `stg_meter` (every Master meter on them, Jean's code where her row still matches, target machine; `stg_meter_gone` = Jean rows Master dropped), `stg_flag` |
 | 2b | `02b_target.sql` | contract facts (Mode, basis, billing day, dept/proj, expiry option 4), prices (the side that reproduces October), duplicate-copy rule, `src_*` → `tgt_*` in AED_ATPNEW's exact column layout (via `usp_fill`, which logs too-long values and NULLs) |
 | 2c | `02c_checks.sql` | every CHECK / UNIQUE rule of the real tables re-run on `tgt_*`, FKs and AutoCount references by query → `stg_check`; per-contract replay outlook → `stg_replay_risk` |
 | — | `02_map.py` | runs 02a–02c and prints counts (`python -I 02_map.py 02b` runs only 02b…) |
@@ -22,14 +22,45 @@ replaces such a meter with one meter per machine (own PUMS reading + own FOC, th
 that reproduces the October quantity and the summed way does not**. Result 26/11: CSSI 3629, 3906, 3628 (flag
 `PER_MACHINE_FOC`; the .C meter is dropped as `SPLIT_PER_MACHINE`). Their opening reading is the October PUMS reading.
 
+### Master is the source of truth (04/12)
+Jean's 18/11 list is out of date. Staging now takes every **active service item in Master** and every meter Master
+has on it; Jean's list only supplies the contract grouping (Proposed_Contract_CSSI / Copier_Sequence) and the
+decision-B code of the meters it lists. Snapshot 20261204_1146 against 24/11:
+- 11 CSSI Master stopped on 2-3/12 are not migrated (flag `INACTIVE_IN_MASTER`; e.g. CSSI 3610, both machines).
+- 67 CSSI new in Master are migrated (`MASTER_NEW`). Master has no contract grouping, so: same debtor + Ref No as a
+  contract we have -> that contract; else the new ones with the same debtor + Ref No (no Ref No: same debtor + dates)
+  form a contract numbered after the first CSSI. A new contract takes Mode / rental basis / billing days from the same
+  customer's biggest contract billed in October (`CUSTOMER_DEFAULT`), else the usual defaults.
+- 102 CSSI new in Master with no meters yet wait (`WAIT_MASTER_METERS`, A0381 x61, A0377 x36, A0382 x3, B0002, G0031).
+- Meters: a type Master changed (00000096 MIN 30-12MTH -> MIN 300-12 MTH, 00003283-85 RA-12MTH_EB2B -> RA-12MTH_E) is
+  migrated as Master has it (code from 'V8对照新code', else RA-<n> -> RA_<n>); the October line is found again by kind
+  (`OCT_TYPE_RENAMED`). Jean rows Master no longer has go to `stg_meter_gone` (`METER_GONE_IN_MASTER`).
+- BK / CL copies of one machine: the one Master billed LAST wins (CSSI 3800: 00001781.C re-created 16/11, billed on
+  MR2611.0379). A MIN top-up keeps its October evidence when Master re-created the meter.
+- Same machine (serial) on a new CSSI in Master while the old CSSI is still active there: the old one stops the day
+  before the new one starts (`SERIAL_MOVED`, `stg_serial_move`; also for the held ones). A new CSSI whose initial
+  reading is below what the old one last billed starts from that reading (`SERIAL_MOVED_OPENING`, 00003640: 0 -> 19,892).
+- **Step 9 below is replaced**: Master opened CSSI 00003710 (RA-60 x 150 from 1/11/2026) for 00003208's renewal, so
+  00003208 now ends 31/10/2026. Do not run `renewals.exe` for 00003208 (it also stops by itself: Master now says RA-36 x 180).
+- 00003638 (RA-15MTH_EB2B 727.50) needs item RA_15, which is not in the book nor on the sheet: 02a adds it to
+  `stg_newitem` (the sheet's 34 + any RA_n a Master meter needs, copied from the sheet's RA rows; `NEW_ITEM_ADDED`).
+  `CreateItems.cs` reads `stg_newitem`, so step 4 below creates 35.
+- Rental tax codes follow Master (agreed 05/12). 02b builds `stg_taxex`: the workbook's TaxExemption sheet with the
+  code of each customer's latest Master monthly run (`raw_ac_rentaltax`, the last three months of MR rental lines).
+  A0045 RA_18/24/36/60 and G0028 RA_12 SV-EB2B6 -> SV-E6, P0098 RA_24 blank -> SV-E6, AT0082 RA_14 SV-E6 ->
+  SV-EB2B6, and three rows the sheet lacks: AT0082 RA_15, A0358 RA_36 (00003512), AT0084 RA_12 (3749), all SV-EB2B6
+  (`TAX_FOLLOW_MASTER`). G0011 RA_60 has both codes in November (6 lines _E, 2 _EB2B): SV-E6 stays (`TAX_MASTER_MIXED`).
+- Decisions of 05/12, written up in `reports/迁移决定-2026-12-05.md`: contract grouping = same debtor + Ref No;
+  BEEANTAH 2KF01014 rents at RM150 (00003710); one machine is never billed on two CSSIs (old stops the day before).
+
 ## Phase 3 (run 25/11 and 26/11 on AED_ATPNEW; re-run after every mapping change)
 
 1. `BACKUP DATABASE AED_ATPNEW TO DISK = N'...' WITH COPY_ONLY`
 2. Debtor **3000-P0103** (CSSI 00003595) is not in the 24/11 book: 02b leaves any contract whose debtor is missing
    out of `tgt_*` (flag DEBTOR_NOT_IN_AC stays). Nothing is invented in the customer's book.
 3. `phase3\01_itemgroups.sql` in AED_ATPNEW — groups M001 (SalesCode 5002) and R004 (SalesCode 5005).
-4. `phase3\createitems.exe AED_ATPNEW --confirm` — the 34 items (source `CreateItems.cs`).
-5. `phase3\03_taxexemption.sql` in AED_ATPNEW — 185 rows.
+4. `phase3\createitems.exe AED_ATPNEW --confirm` — the 35 items of `ATP_MIG.dbo.stg_newitem` (source `CreateItems.cs`).
+5. `phase3\03_taxexemption.sql` in AED_ATPNEW — 187 rows from `ATP_MIG.dbo.stg_taxex` (24 SV-E6, 163 SV-EB2B6).
 6. `phase3\03b_load_AED_ATPNEW.sql` in AED_ATPNEW — one transaction: removes earlier `CreatedBy='MIGRATION'` rows,
    adds grades / ladders / meter types (BK, CL get ACItemCode MR_BK / MR_CL), then contracts → items → meters →
    opening readings → waive rules with keys mapped; counts must equal staging or it rolls back. The key map is kept

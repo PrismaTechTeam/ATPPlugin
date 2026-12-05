@@ -1,8 +1,12 @@
 /* Phase 2a -- staging views over the raw sources (ATP_MIG only).
-   stg_cssi       every active CSSI in Jean's 18/11 list (machines, .C, .R)
+   Master (V8) is the source of truth (04/12): Jean's 18/11 list is out of date. It still gives the contract
+   grouping (Proposed_Contract_CSSI, Copier_Sequence) and the decision-B code of the meters it lists, nothing else.
+   stg_cssi       every active service item in Master (machines, .C, .R); new ones grouped by debtor + Ref No
+   stg_cssi_held  new in Master but no meters there yet: wait for Master
    stg_cust       the client's CUSTOMER DETAIL row per CSSI
    stg_oct_link   every October (MR2610) billed reading, tied to its V8 meter and its invoice line
-   stg_meter      every active meter (Jean's 5,092 rows) with V8 values, the decision-B code and its target machine
+   stg_meter      every meter Master has on those items, with the decision-B code and its target machine
+   stg_meter_gone Jean's meter rows Master no longer has (not migrated)
    stg_flag       every issue found, one row each
 */
 IF DB_NAME() <> 'ATP_MIG' THROW 50000, 'Run this only in ATP_MIG', 1;
@@ -31,19 +35,19 @@ CREATE TABLE dbo.stg_flag (
     tag nvarchar(100) NULL, ref nvarchar(200) NULL, flag varchar(40) NOT NULL, severity varchar(10) NOT NULL,
     detail nvarchar(1000) NULL);
 GO
-/* ------------------------------------------------------------------ CSSI */
+/* ------------------------------------------------------------------ CSSI: Master's active service items */
 DROP TABLE IF EXISTS dbo.stg_cssi;
 SELECT
-    dbo.fn_s(j.Service_Tag) AS tag,
-    CASE WHEN j.Service_Tag LIKE '%.C' OR j.Service_Tag LIKE '%.C.' THEN 'C'
-         WHEN j.Service_Tag LIKE '%.R' THEN 'R' ELSE 'M' END AS kind,
+    dbo.fn_s(s.serviceitemcode) AS tag,
+    CASE WHEN s.serviceitemcode LIKE '%.C' OR s.serviceitemcode LIKE '%.C.' THEN 'C'
+         WHEN s.serviceitemcode LIKE '%.R' THEN 'R' ELSE 'M' END AS kind,
     dbo.fn_s(j.Proposed_Contract_CSSI) AS contract_no,
     TRY_CONVERT(int, dbo.fn_n(j.Copier_Sequence)) AS seq,
-    CASE WHEN CHARINDEX('.', j.Service_Tag) > 0 THEN LEFT(j.Service_Tag, CHARINDEX('.', j.Service_Tag) - 1)
-         ELSE dbo.fn_s(j.Service_Tag) END AS base_tag,
+    CASE WHEN CHARINDEX('.', s.serviceitemcode) > 0 THEN LEFT(s.serviceitemcode, CHARINDEX('.', s.serviceitemcode) - 1)
+         ELSE dbo.fn_s(s.serviceitemcode) END AS base_tag,
     TRY_CONVERT(bigint, s.serviceitemkey) AS v8_key,
-    dbo.fn_s(j.Debtor_Code) AS debtor,
-    dbo.fn_s(s.debtorcode) AS v8_debtor,
+    COALESCE(NULLIF(dbo.fn_s(s.debtorcode), ''), dbo.fn_s(j.Debtor_Code)) AS debtor,
+    dbo.fn_s(s.debtorcode) AS v8_debtor, dbo.fn_s(j.Debtor_Code) AS jean_debtor,
     COALESCE(NULLIF(dbo.fn_s(s.stockcode), ''), dbo.fn_s(j.Stock_Code)) AS model,
     COALESCE(NULLIF(dbo.fn_s(s.departmentcode), ''), dbo.fn_s(j.Department_Code)) AS dept_raw,
     COALESCE(NULLIF(dbo.fn_s(s.jobcode), ''), dbo.fn_s(j.Job_Code)) AS job,
@@ -74,12 +78,16 @@ SELECT
     dbo.fn_s(s.pmactive) AS pm_active, dbo.fn_s(s.pmintervaltype) AS pm_type,
     TRY_CONVERT(int, dbo.fn_n(s.pmintervalvalue)) AS pm_value, dbo.fn_d(s.pmstartdate) AS pm_start,
     dbo.fn_d(s.pmlastservicedate) AS pm_last, dbo.fn_s(s.stocklocationcode) AS location,
-    dbo.fn_s(j.Debtor_Name) AS debtor_name, dbo.fn_s(j.Status) AS jean_status,
-    TRY_CONVERT(int, j.src_row) AS jean_row
+    COALESCE(NULLIF(dbo.fn_s(d.CompanyName), ''), dbo.fn_s(j.Debtor_Name)) AS debtor_name, dbo.fn_s(j.Status) AS jean_status,
+    TRY_CONVERT(int, j.src_row) AS jean_row,
+    CAST(CASE WHEN j.Inactive = 'N' THEN 'JEAN' ELSE 'MASTER_NEW' END AS varchar(20)) AS src,
+    CAST(CASE WHEN dbo.fn_s(j.Proposed_Contract_CSSI) <> '' THEN 'JEAN' END AS varchar(30)) AS contract_src,
+    dbo.fn_s(LEFT(s.created, 10)) AS v8_created
 INTO dbo.stg_cssi
-FROM dbo.raw_jean_cssi j
-LEFT JOIN dbo.raw_v8_serviceitem s ON s.serviceitemcode = j.Service_Tag
-WHERE j.Inactive = 'N';
+FROM dbo.raw_v8_serviceitem s
+LEFT JOIN dbo.raw_jean_cssi j ON j.Service_Tag = s.serviceitemcode
+LEFT JOIN dbo.raw_ac_debtor d ON d.AccNo = s.debtorcode
+WHERE s.inactive = 'N';
 
 ALTER TABLE dbo.stg_cssi ADD serial nvarchar(100) NULL;
 GO
@@ -88,12 +96,85 @@ UPDATE dbo.stg_cssi SET serial =
          ELSE dept_raw END
 WHERE kind = 'M';
 
+-- Jean's list against Master: what Master stopped, what Master no longer has
 INSERT dbo.stg_flag (entity, contract_no, tag, flag, severity, detail)
-SELECT 'machine', contract_no, tag, 'NOT_IN_V8', 'INFO', N'不在 .92 的 V8（16/11）；资料取自 Jean 的表'
-FROM dbo.stg_cssi WHERE v8_key IS NULL;
+SELECT 'machine', dbo.fn_s(j.Proposed_Contract_CSSI), dbo.fn_s(j.Service_Tag),
+       CASE WHEN s.serviceitemkey IS NULL THEN 'NOT_IN_MASTER' ELSE 'INACTIVE_IN_MASTER' END,
+       CASE WHEN s.serviceitemkey IS NULL THEN 'WARN' ELSE 'INFO' END,
+       CASE WHEN s.serviceitemkey IS NULL THEN N'Jean 的表有，Master 没有这个 CSSI：不搬'
+            ELSE N'Jean 18/11 是 active，Master 已停用（' + ISNULL(LEFT(s.lastmodified, 10), N'') + N'）：不搬' END
+FROM dbo.raw_jean_cssi j LEFT JOIN dbo.raw_v8_serviceitem s ON s.serviceitemcode = j.Service_Tag
+WHERE j.Inactive = 'N' AND ISNULL(s.inactive, 'Y') <> 'N';
 INSERT dbo.stg_flag (entity, contract_no, tag, flag, severity, detail)
-SELECT 'machine', contract_no, tag, 'DEBTOR_DIFF_V8', 'WARN', N'Jean ' + debtor + N' / V8 ' + v8_debtor
-FROM dbo.stg_cssi WHERE v8_key IS NOT NULL AND debtor <> v8_debtor;
+SELECT 'machine', contract_no, tag, 'DEBTOR_DIFF_JEAN', 'INFO', N'Jean ' + jean_debtor + N' / Master ' + v8_debtor + N'：用 Master'
+FROM dbo.stg_cssi WHERE jean_debtor <> '' AND jean_debtor <> v8_debtor;
+GO
+/* New in Master (not in Jean's 18/11 list). Master keeps no contract grouping (servicecontract is empty,
+   serviceitem.contractno is blank), so:
+     a .C / .R          -> the contract named after its base number, when we have it
+     same debtor + Ref No as a contract we already have -> that contract (the one with the most CSSIs)
+     otherwise          -> the new ones with the same debtor + Ref No (no Ref No: same debtor + start + expiry)
+                           form one contract, numbered after its first CSSI
+   A new one with no meters in Master waits (stg_cssi_held): nothing to bill yet. */
+UPDATE c SET contract_no = c.base_tag, contract_src = 'BASE_TAG'
+FROM dbo.stg_cssi c
+WHERE c.contract_src IS NULL AND c.kind IN ('C', 'R')
+  AND EXISTS (SELECT 1 FROM dbo.stg_cssi x WHERE x.contract_src = 'JEAN' AND x.contract_no = c.base_tag);
+
+WITH e AS (
+    SELECT debtor, refno, contract_no,
+           ROW_NUMBER() OVER (PARTITION BY debtor, refno ORDER BY COUNT(*) DESC, contract_no) AS rn,
+           COUNT(*) OVER (PARTITION BY debtor, refno) AS kinds
+    FROM dbo.stg_cssi WHERE contract_src = 'JEAN' AND refno <> '' GROUP BY debtor, refno, contract_no)
+UPDATE c SET contract_no = e.contract_no,
+             contract_src = CASE WHEN e.kinds > 1 THEN 'REFNO_EXISTING_AMBIG' ELSE 'REFNO_EXISTING' END
+FROM dbo.stg_cssi c JOIN e ON e.debtor = c.debtor AND e.refno = c.refno AND e.rn = 1
+WHERE c.contract_src IS NULL AND c.refno <> '';
+
+WITH g AS (
+    SELECT tag, MIN(tag) OVER (PARTITION BY debtor, CASE WHEN refno <> '' THEN refno
+                                                         ELSE CONCAT(N'|', start_date, N'|', expiry_date) END) AS first_tag
+    FROM dbo.stg_cssi WHERE contract_src IS NULL)
+UPDATE c SET contract_no = CASE WHEN CHARINDEX('.', g.first_tag) > 0 THEN LEFT(g.first_tag, CHARINDEX('.', g.first_tag) - 1)
+                                ELSE g.first_tag END,
+             contract_src = CASE WHEN c.refno <> '' THEN 'REFNO_NEW' ELSE 'NO_REFNO' END
+FROM dbo.stg_cssi c JOIN g ON g.tag = c.tag;
+
+-- their position: after the contract's last machine, in CSSI order
+WITH n AS (SELECT tag, contract_no, ROW_NUMBER() OVER (PARTITION BY contract_no ORDER BY tag) AS rn
+           FROM dbo.stg_cssi WHERE seq IS NULL AND jean_row IS NULL),
+m AS (SELECT contract_no, MAX(seq) AS mx FROM dbo.stg_cssi GROUP BY contract_no)
+UPDATE c SET seq = ISNULL(m.mx, 0) + n.rn
+FROM dbo.stg_cssi c JOIN n ON n.tag = c.tag JOIN m ON m.contract_no = c.contract_no;
+
+-- no meters in Master yet: held back
+DROP TABLE IF EXISTS dbo.stg_cssi_held;
+SELECT c.* INTO dbo.stg_cssi_held
+FROM dbo.stg_cssi c
+WHERE c.src = 'MASTER_NEW'
+  AND NOT EXISTS (SELECT 1 FROM dbo.raw_v8_serviceitemmetertype m WHERE TRY_CONVERT(bigint, m.serviceitemkey) = c.v8_key);
+DELETE c FROM dbo.stg_cssi c JOIN dbo.stg_cssi_held h ON h.tag = c.tag;
+
+INSERT dbo.stg_flag (entity, contract_no, tag, flag, severity, detail)
+SELECT 'machine', contract_no, tag, 'WAIT_MASTER_METERS', 'INFO',
+       N'Master 新开（' + v8_created + N'），还没有 meter：等 Master 补上再搬'
+FROM dbo.stg_cssi_held;
+INSERT dbo.stg_flag (entity, contract_no, tag, flag, severity, detail)
+SELECT 'machine', contract_no, tag, 'MASTER_NEW', CASE WHEN contract_src = 'REFNO_EXISTING_AMBIG' THEN 'WARN' ELSE 'INFO' END,
+       N'Master 新开（' + v8_created + N'），Jean 的表没有。合约 ' + contract_no + N'：'
+       + CASE contract_src WHEN 'JEAN' THEN N'Jean 18/11 的分组（当时是 inactive）'
+                           WHEN 'BASE_TAG' THEN N'按编号归到原合约'
+                           WHEN 'REFNO_EXISTING' THEN N'同客户同 Ref No ' + refno + N' 的现有合约'
+                           WHEN 'REFNO_EXISTING_AMBIG' THEN N'同客户同 Ref No ' + refno + N' 有几个现有合约，取机器最多的'
+                           WHEN 'REFNO_NEW' THEN N'新合约（同客户同 Ref No ' + refno + N' 的新 CSSI 合一起）'
+                           ELSE N'新合约（没有 Ref No；同客户同起止日的新 CSSI 合一起）' END
+FROM dbo.stg_cssi WHERE src = 'MASTER_NEW';
+INSERT dbo.stg_flag (entity, contract_no, tag, flag, severity, detail)
+SELECT 'contract', c.contract_no, MIN(c.tag), 'CONTRACT_NO_CLASH', 'ERROR', N'新合约编号和现有合约重复'
+FROM dbo.stg_cssi c
+WHERE c.contract_src IN ('REFNO_NEW', 'NO_REFNO')
+  AND EXISTS (SELECT 1 FROM dbo.stg_cssi x WHERE x.contract_no = c.contract_no AND x.contract_src NOT IN ('REFNO_NEW', 'NO_REFNO'))
+GROUP BY c.contract_no;
 INSERT dbo.stg_flag (entity, contract_no, tag, flag, severity, detail)
 SELECT 'machine', contract_no, tag, 'NO_SERIAL', 'WARN', N'部门代码没有 serial：' + dept_raw
 FROM dbo.stg_cssi WHERE kind = 'M' AND ISNULL(serial, '') = '';
@@ -188,12 +269,39 @@ SELECT tr.v8_meter_key, tr.inv_key, tr.inv_no, tr.reading, tr.read_at, tr.mtype,
                  CHARINDEX('/', ln.descr, PATINDEX('%([0-9]%/%[0-9])%', ln.descr)) - PATINDEX('%([0-9]%/%[0-9])%', ln.descr) - 1)))) END AS printed_n,
        CASE WHEN ln.pos IS NULL THEN 'NO_LINE'
             WHEN ln.has_block = 1 AND tr.reading < ln.blk_last THEN 'READING_BELOW_LAST'
-            ELSE 'OK' END AS link_status
+            ELSE 'OK' END AS link_status,
+       CAST(NULL AS nvarchar(100)) AS billed_stock
 INTO dbo.stg_oct_link
 FROM tr
 LEFT JOIN ln ON ln.inv_key = tr.inv_key AND ln.stock = tr.stock AND ln.bkey = tr.bkey AND ln.k = tr.k;
 GO
-/* ------------------------------------------------------------------ meters: Jean's 5,092 active rows */
+/* Master renamed a meter type after October (00000096 MIN 30-12MTH -> MIN 300-12 MTH, 00003283-85 RA-12MTH_EB2B ->
+   RA-12MTH_E): the reading's stock code today is not the one on the October line, so it found no line. Take the
+   invoice's one line nobody claimed of the same kind (MIN / rental) -- when exactly one line and one reading fit. */
+WITH miss AS (
+    SELECT v8_meter_key, inv_key, CASE WHEN stock LIKE 'MIN%' THEN 'MIN' WHEN stock LIKE 'RA-%' OR stock LIKE 'RA[_]%' THEN 'RA' END AS kind
+    FROM dbo.stg_oct_link WHERE link_status = 'NO_LINE'),
+fr AS (
+    SELECT l.*, CASE WHEN l.stock LIKE 'MIN%' THEN 'MIN' WHEN l.stock LIKE 'RA-%' OR l.stock LIKE 'RA[_]%' THEN 'RA' END AS kind
+    FROM dbo.stg_oct_line l
+    WHERE l.has_block = 0 AND NOT EXISTS (SELECT 1 FROM dbo.stg_oct_link k WHERE k.inv_key = l.inv_key AND k.pos = l.pos)),
+cand AS (
+    SELECT miss.v8_meter_key, fr.*, COUNT(*) OVER (PARTITION BY miss.v8_meter_key) AS n_lines,
+           COUNT(*) OVER (PARTITION BY fr.inv_key, fr.pos) AS n_readings
+    FROM miss JOIN fr ON fr.inv_key = miss.inv_key AND fr.kind = miss.kind)
+UPDATE k SET pos = c.pos, descr = c.descr, qty = c.qty, unitprice = c.unitprice, amount = c.amount, tax = c.tax,
+             dept = c.dept, job = c.job, inv_date = c.inv_date, inv_debtor = c.inv_debtor, has_block = c.has_block,
+             printed_n = CASE WHEN PATINDEX('%([0-9]%/%[0-9])%', c.descr) > 0
+                 THEN TRY_CONVERT(int, LTRIM(RTRIM(SUBSTRING(c.descr, PATINDEX('%([0-9]%/%[0-9])%', c.descr) + 1,
+                      CHARINDEX('/', c.descr, PATINDEX('%([0-9]%/%[0-9])%', c.descr)) - PATINDEX('%([0-9]%/%[0-9])%', c.descr) - 1)))) END,
+             link_status = 'OK', billed_stock = c.stock
+FROM dbo.stg_oct_link k JOIN cand c ON c.v8_meter_key = k.v8_meter_key AND c.n_lines = 1 AND c.n_readings = 1
+WHERE k.link_status = 'NO_LINE';
+GO
+/* ------------------------------------------------------------------ meters: every meter Master has on the CSSIs above
+   Paired with Jean's Meter Mapping row (same CSSI + meter type, n-th of that type) for the decision-B code.
+   Master only (new CSSI, or a type Master changed since 18/11): the code from 'V8对照新code' by the meter type's
+   stock code, else RA-<n>... -> RA_<n>. Jean only: Master took the meter off -> stg_meter_gone, not migrated. */
 DROP TABLE IF EXISTS dbo.stg_meter;
 WITH jm AS (
     SELECT jm.*, dbo.fn_s(jm.Meter_Service_Tag) AS tag0, dbo.fn_s(jm.Meter_Meter_Type) AS mt0, dbo.fn_s(jm.Meter_Stock_Code) AS sc0,
@@ -205,35 +313,71 @@ WITH jm AS (
 vm AS (
     SELECT m.*, s.serviceitemcode AS tag0,
            ROW_NUMBER() OVER (PARTITION BY s.serviceitemcode, m.metertypecode ORDER BY TRY_CONVERT(bigint, m.serviceitemmetertypekey)) AS kv
-    FROM dbo.raw_v8_serviceitemmetertype m JOIN dbo.raw_v8_serviceitem s ON s.serviceitemkey = m.serviceitemkey),
+    FROM dbo.raw_v8_serviceitemmetertype m JOIN dbo.raw_v8_serviceitem s ON s.serviceitemkey = m.serviceitemkey
+    JOIN dbo.stg_cssi c ON c.tag = s.serviceitemcode),
 mm AS (
     SELECT m.*, ROW_NUMBER() OVER (PARTITION BY m.CSSI, m.V8_stock_code, m.V8_meter_type, dbo.fn_n(m.col_3), dbo.fn_n(m.col_4)
                                    ORDER BY TRY_CONVERT(int, m.src_row)) AS km
-    FROM dbo.raw_map_meter m)
+    FROM dbo.raw_map_meter m),
+vc AS (
+    SELECT dbo.fn_s(V8_stock_code) AS sc, dbo.fn_s(code) AS code,
+           ROW_NUMBER() OVER (PARTITION BY dbo.fn_s(V8_stock_code) ORDER BY TRY_CONVERT(int, src_row)) AS rn
+    FROM dbo.raw_map_v8code WHERE dbo.fn_s(code) <> ''),
+pr AS (
+    SELECT COALESCE(jm.tag0, vm.tag0) AS tag0, TRY_CONVERT(int, jm.src_row) AS jrow,
+           TRY_CONVERT(bigint, vm.serviceitemmetertypekey) AS vkey
+    FROM jm FULL JOIN vm ON vm.tag0 = jm.tag0 AND vm.metertypecode = jm.Meter_Meter_Type AND vm.kv = jm.kv)
 SELECT
-    ROW_NUMBER() OVER (ORDER BY jm.tag0, TRY_CONVERT(int, jm.src_row)) AS meter_id,
-    jm.tag0 AS tag, c.kind AS src_kind, c.contract_no, TRY_CONVERT(int, jm.src_row) AS jean_row,
-    TRY_CONVERT(bigint, vm.serviceitemmetertypekey) AS v8_meter_key,
-    jm.mt0 AS v8_mtype, jm.sc0 AS v8_stock, COALESCE(NULLIF(dbo.fn_s(mt.descr), ''), dbo.fn_s(jm.Meter_Meter_Type_Name)) AS mname,
-    dbo.fn_s(mm.code) AS new_code, dbo.fn_s(mm.Jean_code) AS jean_code, dbo.fn_s(mm.col_2) AS category,
+    ROW_NUMBER() OVER (ORDER BY pr.tag0, ISNULL(pr.jrow, 2147483647), pr.vkey) AS meter_id,
+    pr.tag0 AS tag, c.kind AS src_kind, c.contract_no, pr.jrow AS jean_row,
+    pr.vkey AS v8_meter_key,
+    COALESCE(jm.mt0, dbo.fn_s(vm.metertypecode)) AS v8_mtype, COALESCE(jm.sc0, dbo.fn_s(mt.stockcode)) AS v8_stock,
+    COALESCE(NULLIF(dbo.fn_s(mt.descr), ''), dbo.fn_s(jm.Meter_Meter_Type_Name)) AS mname,
+    COALESCE(NULLIF(dbo.fn_s(mm.code), ''), vc.code,
+             CASE WHEN dbo.fn_s(vm.metertypecode) LIKE 'RA-[0-9]%'
+                  THEN 'RA_' + LEFT(SUBSTRING(dbo.fn_s(vm.metertypecode), 4, 20),
+                                    PATINDEX('%[^0-9]%', SUBSTRING(dbo.fn_s(vm.metertypecode), 4, 20) + 'x') - 1) END, '') AS new_code,
+    dbo.fn_s(mm.Jean_code) AS jean_code, dbo.fn_s(mm.col_2) AS category,
     dbo.fn_s(mm.col_5) AS map_status, dbo.fn_s(mm.Jean) AS jean_tax, dbo.fn_s(mm.col_6) AS map_note,
-    -- V8 values (16/11) when the meter is in V8, Jean's (18/11) otherwise
+    -- Master's values; Jean's only for a meter Master no longer has (dropped below)
     COALESCE(dbo.fn_n(vm.chargesrate), jm.rate0, 0) AS rate,
     COALESCE(dbo.fn_n(vm.minimumcharges), jm.min0, 0) AS min_chg,
     COALESCE(dbo.fn_n(vm.focqty), dbo.fn_n(jm.Meter_FOC_Qty), 0) AS foc,
     COALESCE(dbo.fn_n(vm.rebateqtyinpercent), dbo.fn_n(jm.Meter_Rebate_Qty), 0) AS rebate,
-    COALESCE(NULLIF(dbo.fn_s(vm.metermultipricecode), ''), dbo.fn_s(jm.Meter_Multi_Price_Code)) AS ladder,
+    CASE WHEN pr.vkey IS NOT NULL THEN dbo.fn_s(vm.metermultipricecode) ELSE dbo.fn_s(jm.Meter_Multi_Price_Code) END AS ladder,
     COALESCE(dbo.fn_n(vm.initialreading), dbo.fn_n(jm.Meter_Initial_Reading), 0) AS initial_reading,
     COALESCE(dbo.fn_d(vm.initialreadingdate), dbo.fn_d(jm.Meter_Start_Date)) AS initial_date,
-    jm.rate0 AS jean_rate, jm.min0 AS jean_min
+    jm.rate0 AS jean_rate, jm.min0 AS jean_min,
+    CAST(CASE WHEN pr.jrow IS NULL THEN 'MASTER_ONLY' WHEN pr.vkey IS NULL THEN 'JEAN_ONLY' ELSE 'BOTH' END AS varchar(12)) AS master_state,
+    CAST(CASE WHEN NULLIF(dbo.fn_s(mm.code), '') IS NOT NULL THEN 'JEAN_MAP' WHEN vc.code IS NOT NULL THEN 'V8CODE'
+              WHEN dbo.fn_s(vm.metertypecode) LIKE 'RA-[0-9]%' THEN 'NAME' END AS varchar(10)) AS code_src
 INTO dbo.stg_meter
-FROM jm
-JOIN dbo.stg_cssi c ON c.tag = jm.tag0
-LEFT JOIN vm ON vm.tag0 = jm.tag0 AND vm.metertypecode = jm.Meter_Meter_Type AND vm.kv = jm.kv
-LEFT JOIN dbo.raw_v8_metertype mt ON mt.metertypecode = jm.mt0
+FROM pr
+JOIN dbo.stg_cssi c ON c.tag = pr.tag0
+LEFT JOIN jm ON TRY_CONVERT(int, jm.src_row) = pr.jrow
+LEFT JOIN vm ON TRY_CONVERT(bigint, vm.serviceitemmetertypekey) = pr.vkey
+LEFT JOIN dbo.raw_v8_metertype mt ON mt.metertypecode = COALESCE(jm.mt0, vm.metertypecode)
 LEFT JOIN mm ON mm.CSSI = jm.tag0 AND ISNULL(mm.V8_stock_code, '') = ISNULL(jm.Meter_Stock_Code, '')
             AND ISNULL(mm.V8_meter_type, '') = ISNULL(jm.Meter_Meter_Type, '')
-            AND dbo.fn_n(mm.col_3) = jm.rate0 AND dbo.fn_n(mm.col_4) = jm.min0 AND mm.km = jm.km;
+            AND dbo.fn_n(mm.col_3) = jm.rate0 AND dbo.fn_n(mm.col_4) = jm.min0 AND mm.km = jm.km
+LEFT JOIN vc ON vc.sc = dbo.fn_s(mt.stockcode) AND vc.rn = 1;
+GO
+INSERT dbo.stg_flag (entity, contract_no, tag, ref, flag, severity, detail)
+SELECT 'meter', m.contract_no, m.tag, CAST(m.jean_row AS nvarchar), 'METER_GONE_IN_MASTER', 'INFO',
+       m.v8_mtype + N' ' + CONVERT(nvarchar, CAST(m.rate AS decimal(18,4))) + N' / min ' + CONVERT(nvarchar, CAST(m.min_chg AS decimal(18,2)))
+       + N'：Jean 18/11 有，Master 现在没有这个 meter：不搬'
+FROM dbo.stg_meter m WHERE m.master_state = 'JEAN_ONLY';
+INSERT dbo.stg_flag (entity, contract_no, tag, ref, flag, severity, detail)
+SELECT 'meter', m.contract_no, m.tag, CAST(m.v8_meter_key AS nvarchar), 'METER_NEW_IN_MASTER', 'INFO',
+       m.v8_mtype + N' ' + CONVERT(nvarchar, CAST(m.rate AS decimal(18,4))) + N' / min ' + CONVERT(nvarchar, CAST(m.min_chg AS decimal(18,2)))
+       + N' → ' + m.new_code + N'：Master 有，Jean 18/11 的表没有（代码取自 '
+       + CASE m.code_src WHEN 'V8CODE' THEN N'V8对照新code' WHEN 'NAME' THEN N'meter 类型名称' ELSE N'—' END + N'）'
+FROM dbo.stg_meter m JOIN dbo.stg_cssi c ON c.tag = m.tag
+WHERE m.master_state = 'MASTER_ONLY' AND c.src = 'JEAN';
+
+DROP TABLE IF EXISTS dbo.stg_meter_gone;
+SELECT * INTO dbo.stg_meter_gone FROM dbo.stg_meter WHERE master_state = 'JEAN_ONLY';
+DELETE dbo.stg_meter WHERE master_state = 'JEAN_ONLY';
 
 ALTER TABLE dbo.stg_meter ADD
     role varchar(10) NULL, target_type nvarchar(40) NULL, is_flat char(1) NULL, n_months int NULL,
@@ -258,6 +402,29 @@ UPDATE m SET
     oct_tax = o.tax, oct_link = o.link_status
 FROM dbo.stg_meter m
 LEFT JOIN dbo.stg_oct_link o ON o.v8_meter_key = m.v8_meter_key;
+GO
+/* ------------------------------------------------------------------ items to create (05/12)
+   The workbook's "要新建的item" sheet, plus every RA_n a Master meter now needs that is neither in the book nor on
+   the sheet (RA_15 for CSSI 00003638, RA-15MTH_EB2B). The extra ones copy the sheet's RA rows: MONTHLY RENTAL,
+   MTH, item type R001; CreateItems puts them in R004 with SV-6 like every RA_n. phase3\CreateItems.cs reads this. */
+DROP TABLE IF EXISTS dbo.stg_newitem;
+SELECT TRY_CONVERT(int, src_row) AS src_row, LTRIM(RTRIM(code)) AS code, LTRIM(RTRIM(col)) AS col, item_group,
+       LTRIM(RTRIM(UOM)) AS UOM, LTRIM(RTRIM(Item_Type)) AS Item_Type, CAST('WORKBOOK' AS varchar(10)) AS src
+INTO dbo.stg_newitem
+FROM dbo.raw_map_newitem WHERE ISNULL(LTRIM(RTRIM(code)), '') <> '';
+GO
+INSERT dbo.stg_newitem (src_row, code, col, item_group, UOM, Item_Type, src)
+SELECT 1000 + ROW_NUMBER() OVER (ORDER BY TRY_CONVERT(int, SUBSTRING(x.new_code, 4, 10))), x.new_code,
+       N'MONTHLY RENTAL ( /' + SUBSTRING(x.new_code, 4, 10) + N')', N'RENTAL(?)', N'MTH', N'R001', 'MASTER'
+FROM (SELECT DISTINCT new_code FROM dbo.stg_meter
+      WHERE new_code LIKE 'RA[_][0-9]%' AND SUBSTRING(new_code, 4, 10) NOT LIKE '%[^0-9]%') x
+WHERE NOT EXISTS (SELECT 1 FROM dbo.raw_ac_item a WHERE a.ItemCode = x.new_code)
+  AND NOT EXISTS (SELECT 1 FROM dbo.stg_newitem n WHERE n.code = x.new_code);
+INSERT dbo.stg_flag (entity, contract_no, tag, ref, flag, severity, detail)
+SELECT 'item', NULL, NULL, n.code, 'NEW_ITEM_ADDED', 'INFO',
+       n.code + N'：Master 的 meter 要用，AutoCount 和要新建的 item 清单都没有，照 RA 的样子加进要新建的清单（'
+       + CAST((SELECT COUNT(*) FROM dbo.stg_meter m WHERE m.new_code = n.code) AS nvarchar) + N' 个 meter）'
+FROM dbo.stg_newitem n WHERE n.src = 'MASTER';
 GO
 /* .C / .R meters go back to a machine: the serial in the code, else the only machine, else the first */
 WITH cand AS (
@@ -297,8 +464,19 @@ INSERT dbo.stg_flag (entity, contract_no, tag, ref, flag, severity, detail)
 SELECT 'meter', contract_no, tag, CAST(meter_id AS nvarchar), 'NO_NEW_CODE', 'ERROR', v8_stock + N' / ' + v8_mtype
 FROM dbo.stg_meter WHERE ISNULL(new_code, '') = '';
 INSERT dbo.stg_flag (entity, contract_no, tag, ref, flag, severity, detail)
+SELECT 'meter', contract_no, tag, CAST(meter_id AS nvarchar), 'CODE_NO_ITEM', 'ERROR',
+       v8_mtype + N' → ' + new_code + N'：AutoCount 没有这个 item，也不在要新建的 item 清单'
+FROM dbo.stg_meter m
+WHERE new_code NOT IN ('', 'MR_BK', 'MR_CL')
+  AND NOT EXISTS (SELECT 1 FROM dbo.raw_ac_item a WHERE a.ItemCode = m.new_code)
+  AND NOT EXISTS (SELECT 1 FROM dbo.stg_newitem n WHERE n.code = m.new_code);
+INSERT dbo.stg_flag (entity, contract_no, tag, ref, flag, severity, detail)
 SELECT 'meter', contract_no, tag, CAST(meter_id AS nvarchar), 'OCT_' + oct_link, 'WARN', oct_inv + N' ' + v8_mtype
 FROM dbo.stg_meter WHERE oct_link IN ('NO_LINE', 'READING_BELOW_LAST');
+INSERT dbo.stg_flag (entity, contract_no, tag, ref, flag, severity, detail)
+SELECT 'meter', m.contract_no, m.tag, CAST(m.meter_id AS nvarchar), 'OCT_TYPE_RENAMED', 'INFO',
+       m.oct_inv + N'：10 月开单时是 ' + o.billed_stock + N'，Master 现在是 ' + m.v8_mtype + N'（同一个 meter，改了类型）'
+FROM dbo.stg_meter m JOIN dbo.stg_oct_link o ON o.v8_meter_key = m.v8_meter_key WHERE o.billed_stock IS NOT NULL;
 GO
 /* ------------------------------------------------------------------ one combined meter, free copies per machine (26/11)
    Most merged contracts keep one V8 meter per machine under the .C (CSSI 3624: three BK meters, each with its own

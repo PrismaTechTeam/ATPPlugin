@@ -75,7 +75,8 @@ SELECT ROW_NUMBER() OVER (ORDER BY a.contract_no) AS ck, a.*, l.tag AS lead_tag,
        CAST(NULL AS int) AS mode, CAST(NULL AS varchar(30)) AS mode_src,
        CAST(NULL AS char(1)) AS basis, CAST(NULL AS int) AS bill_day, CAST(NULL AS int) AS rental_day,
        CAST(NULL AS nvarchar(100)) AS dept, CAST(NULL AS nvarchar(100)) AS proj,
-       CAST(NULL AS date) AS expiry_target, CAST(NULL AS nvarchar(400)) AS expiry_note
+       CAST(NULL AS date) AS expiry_target, CAST(NULL AS nvarchar(400)) AS expiry_note,
+       CAST(NULL AS nvarchar(100)) AS default_from
 INTO dbo.stg_contract
 FROM agg a JOIN lead l ON l.contract_no = a.contract_no AND l.rn = 1
 LEFT JOIN oct o ON o.contract_no = a.contract_no;
@@ -125,9 +126,32 @@ UPDATE s SET bill_day = COALESCE((SELECT TOP 1 dd FROM r WHERE r.contract_no = s
 FROM dbo.stg_contract s;
 UPDATE dbo.stg_contract SET bill_day = 28 WHERE bill_day > 28;
 UPDATE dbo.stg_contract SET rental_day = 28 WHERE rental_day > 28;
+
+-- A contract made only of CSSIs new in Master (no October invoice, not in Jean's list): mode, rental basis and
+-- billing days from the same customer's contract with the most CSSIs that V8 billed in October
+WITH nw AS (
+    SELECT s.contract_no, s.debtor FROM dbo.stg_contract s
+    WHERE NOT EXISTS (SELECT 1 FROM dbo.stg_cssi c WHERE c.contract_no = s.contract_no
+                      AND ISNULL(c.contract_src, '') NOT IN ('REFNO_NEW', 'NO_REFNO'))),
+sib AS (
+    SELECT nw.contract_no, o.contract_no AS from_contract, o.mode, o.basis, o.bill_day, o.rental_day,
+           ROW_NUMBER() OVER (PARTITION BY nw.contract_no ORDER BY o.members DESC, o.contract_no) AS rn
+    FROM nw JOIN dbo.stg_contract o ON o.debtor = nw.debtor AND o.contract_no <> nw.contract_no AND o.oct_meters > 0)
+UPDATE s SET mode = sib.mode, mode_src = 'CUSTOMER', basis = sib.basis, bill_day = sib.bill_day,
+             rental_day = sib.rental_day, default_from = sib.from_contract
+FROM dbo.stg_contract s JOIN sib ON sib.contract_no = s.contract_no AND sib.rn = 1;
+DELETE f FROM dbo.stg_flag f JOIN dbo.stg_contract s ON s.contract_no = f.contract_no
+WHERE f.flag = 'MODE_DEFAULT_1' AND s.mode_src = 'CUSTOMER';
+INSERT dbo.stg_flag (entity, contract_no, flag, severity, detail)
+SELECT 'contract', contract_no, 'CUSTOMER_DEFAULT', 'INFO',
+       N'Master 新开的合约：Mode ' + CAST(mode AS nvarchar) + N'、租金 ' + basis + N'、开单日 ' + CAST(bill_day AS nvarchar)
+       + CASE WHEN rental_day > 0 THEN N'、租金日 ' + CAST(rental_day AS nvarchar) ELSE N'' END
+       + N' 跟同客户的合约 ' + default_from
+FROM dbo.stg_contract WHERE mode_src = 'CUSTOMER';
+
 INSERT dbo.stg_flag (entity, contract_no, flag, severity, detail)
 SELECT 'contract', contract_no, 'BILLDAY_DEFAULT', 'INFO', N'10 月没有开单，开单日先设 1 号'
-FROM dbo.stg_contract WHERE oct_meters = 0;
+FROM dbo.stg_contract WHERE oct_meters = 0 AND mode_src <> 'CUSTOMER';
 
 -- Department / project: what the October lines carried; only codes AutoCount has
 WITH d AS (
@@ -180,6 +204,38 @@ FROM dbo.stg_contract WHERE expiry_date BETWEEN '2026-11-01' AND '2027-03-31';
 INSERT dbo.stg_flag (entity, contract_no, flag, severity, detail)
 SELECT 'contract', contract_no, 'NO_EXPIRY', 'INFO', N'没有到期日，合约永远不会自动到期'
 FROM dbo.stg_contract WHERE expiry_date IS NULL;
+GO
+/* Same machine, new CSSI in Master (machine renewed or moved to another customer / contract while the old CSSI is
+   still active there): the old CSSI stops the day before the new one starts, so the plug-in never bills the machine
+   twice (it bills a machine while COALESCE(item expiry, contract expiry) >= the period). The machine's own expiry
+   (src_Item, below); the contract's too when every machine of it moved. A new CSSI that starts before the old one
+   (Master kept the deal's start date) changes nothing: flagged. The new CSSI counts even while it waits for its
+   meters (stg_cssi_held): Master already moved the machine (A0381 took 00003324 / 00003328 of CSSI 3713 from 01/12). */
+DROP TABLE IF EXISTS dbo.stg_serial_move;
+SELECT x.* INTO dbo.stg_serial_move FROM (
+    SELECT o.tag AS old_tag, o.contract_no AS old_contract, o.start_date AS old_start, o.expiry_date AS old_expiry,
+           n.tag AS new_tag, n.contract_no AS new_contract, n.debtor AS new_debtor, n.start_date AS new_start, o.serial, n.held,
+           CASE WHEN DATEADD(day, -1, n.start_date) >= ISNULL(o.start_date, '19000101') THEN DATEADD(day, -1, n.start_date) END AS old_end,
+           CAST(NULL AS date) AS item_before,
+           ROW_NUMBER() OVER (PARTITION BY o.tag ORDER BY n.start_date, n.tag) AS rn
+    FROM (SELECT tag, kind, src, serial, contract_no, debtor, start_date, 0 AS held FROM dbo.stg_cssi
+          UNION ALL SELECT tag, kind, src, serial, contract_no, debtor, start_date, 1 FROM dbo.stg_cssi_held) n
+    JOIN dbo.stg_cssi o ON o.serial = n.serial AND o.tag <> n.tag AND o.kind = 'M' AND o.src = 'JEAN'
+    WHERE n.kind = 'M' AND n.src = 'MASTER_NEW' AND LEN(n.serial) >= 5) x
+WHERE x.rn = 1;
+GO
+
+WITH whole AS (   -- contracts whose every machine moved
+    SELECT m.old_contract, MAX(m.old_end) AS old_end
+    FROM dbo.stg_serial_move m GROUP BY m.old_contract
+    HAVING COUNT(m.old_end) = COUNT(*)
+       AND COUNT(*) = (SELECT COUNT(*) FROM dbo.stg_cssi c WHERE c.contract_no = m.old_contract AND c.kind = 'M'))
+UPDATE s SET expiry_target = w.old_end,
+             expiry_note = N'MIGRATION: machine moved to a new CSSI in Master; contract ends ' + CONVERT(nvarchar, w.old_end, 23)
+                           + ISNULL(N' (original expiry ' + CONVERT(nvarchar, s.expiry_date, 23) + N')', N'') + N'.'
+FROM dbo.stg_contract s JOIN whole w ON w.old_contract = s.contract_no
+WHERE s.expiry_target IS NULL OR s.expiry_target > w.old_end;
+
 GO
 /* ------------------------------------------------------------------ the mode's columns */
 DROP TABLE IF EXISTS dbo.stg_mode;
@@ -278,6 +334,23 @@ JOIN dbo.stg_contract s ON s.contract_no = i.contract_no
 JOIN dbo.stg_mode md ON md.mode = s.mode
 LEFT JOIN dbo.stg_cssi c ON c.tag = i.tag;
 
+-- the machine moved to a new CSSI in Master: stop the day before (stg_serial_move)
+UPDATE m SET item_before = s.ServiceExpiryDate
+FROM dbo.stg_serial_move m JOIN dbo.src_Item s ON s.ServiceItemNo = m.old_tag;
+UPDATE s SET ServiceExpiryDate = m.old_end
+FROM dbo.src_Item s JOIN dbo.stg_serial_move m ON m.old_tag = s.ServiceItemNo
+WHERE m.old_end IS NOT NULL AND (s.ServiceExpiryDate IS NULL OR s.ServiceExpiryDate > m.old_end);
+INSERT dbo.stg_flag (entity, contract_no, tag, ref, flag, severity, detail)
+SELECT 'machine', m.old_contract, m.old_tag, m.new_tag, 'SERIAL_MOVED', 'WARN',
+       N'serial ' + m.serial + N' 在 Master 开了新 CSSI ' + m.new_tag + N'（' + m.new_debtor + N'，合约 ' + m.new_contract
+       + N'，' + ISNULL(CONVERT(nvarchar, m.new_start, 23), N'?') + N' 起' + CASE WHEN m.held = 1 THEN N'，还没 meter，在等 Master' ELSE N'' END + N'）'
+       + CASE WHEN m.old_end IS NULL THEN N'；新 CSSI 比旧的早开始，没改，要人看'
+              WHEN m.item_before IS NULL OR m.item_before > m.old_end
+                   THEN N'；旧的 ' + m.old_tag + N' 改成 ' + CONVERT(nvarchar, m.old_end, 23) + N' 停（本来到 '
+                        + ISNULL(CONVERT(nvarchar, m.item_before, 23), N'无期限') + N'）'
+              ELSE N'；旧的 ' + m.old_tag + N' 本来就 ' + CONVERT(nvarchar, m.item_before, 23) + N' 停，不用改' END
+FROM dbo.stg_serial_move m;
+
 INSERT dbo.stg_flag (entity, contract_no, tag, flag, severity, detail)
 SELECT 'machine', _contract, _tag, 'MODEL_NOT_IN_AC', 'ERROR', N'机型 ' + ItemCode + N' 不在 AutoCount 的 item'
 FROM dbo.src_Item s WHERE ItemCode <> '' AND NOT EXISTS (SELECT 1 FROM dbo.raw_ac_item a WHERE a.ItemCode = s.ItemCode);
@@ -334,20 +407,30 @@ GO
 /* ------------------------------------------------------------------ one live meter per machine and role
    In a merged contract V8 keeps two copies of a machine's BK / CL / rental: the machine's own (dormant) and the
    per-machine one under the .C / .R (the one it bills). Keeping both would bill twice. Same machine + role:
-   anything billed in October wins over anything that was not; with nothing billed, the .C / .R copy wins. */
+   BK / CL: the copy Master billed last wins (follow Master, 04/12: CSSI 3800's 00001781.C was re-created on 16/11
+   with new meters and MR2611.0379 billed those; the old set, renamed 00001781.C., was last billed in October);
+   RENTAL: anything billed in October wins over anything that was not; with nothing billed, the .C / .R copy wins. */
 DROP TABLE IF EXISTS dbo.stg_meter_drop;
 -- A RENTAL counts as billed only when its October line carried money (phase 4): a V8 "(W)" rent meter sits
 -- next to the machine's normal rental and prints 0.00 (MR2610.0393: RA-60 MONTH 150.00, RA-MONTH(W)-10K.60
 -- 0.00) -- migrating both billed the rent twice. With neither billed, the normal rental beats the (W) one.
-WITH g AS (
+WITH lb AS (   -- the month Master last billed each meter
+    SELECT TRY_CONVERT(bigint, t.serviceitemmetertypekey) AS v8_meter_key, EOMONTH(MAX(TRY_CONVERT(date, t.salesinvoicedate))) AS last_month
+    FROM dbo.raw_v8_metertrans t WHERE ISNULL(t.salesinvoicecode, '') NOT IN ('', 'None') AND t.cancelled = 'N'
+    GROUP BY TRY_CONVERT(bigint, t.serviceitemmetertypekey)),
+g0 AS (
+    SELECT m.*, lb.last_month, MAX(lb.last_month) OVER (PARTITION BY m.target_tag, m.role) AS group_last
+    FROM dbo.stg_meter m LEFT JOIN lb ON lb.v8_meter_key = COALESCE(m.v8_meter_key, m.split_v8_key)
+    WHERE m.role IN ('BK', 'CL', 'RENTAL') AND ISNULL(m.waive_kind, '') <> 'CONTRA'),
+g AS (
     SELECT m.meter_id, m.contract_no, m.tag, m.target_tag, m.role, m.v8_mtype,
            CASE WHEN m.tag = m.target_tag THEN 'own' ELSE 'moved' END AS src,
            CASE WHEN m.role = 'RENTAL'
                 THEN CASE WHEN EXISTS (SELECT 1 FROM dbo.stg_oct_link k WHERE k.v8_meter_key = m.v8_meter_key AND ISNULL(k.amount, 0) <> 0)
                           THEN 1 ELSE 0 END
-                ELSE CASE WHEN m.oct_inv IS NOT NULL THEN 1 ELSE 0 END END AS billed,
+                ELSE CASE WHEN m.last_month IS NOT NULL AND m.last_month = m.group_last THEN 1 ELSE 0 END END AS billed,
            CASE WHEN m.waive_kind = 'RENT' THEN 1 ELSE 0 END AS is_w
-    FROM dbo.stg_meter m WHERE m.role IN ('BK', 'CL', 'RENTAL') AND ISNULL(m.waive_kind, '') <> 'CONTRA'),
+    FROM g0 m),
 a AS (
     SELECT g.*, MAX(billed) OVER (PARTITION BY target_tag, role) AS any_billed,
            SUM(CASE WHEN src = 'moved' THEN 1 ELSE 0 END) OVER (PARTITION BY target_tag, role) AS moved_n,
@@ -355,7 +438,7 @@ a AS (
            COUNT(*) OVER (PARTITION BY target_tag, role) AS n
     FROM g)
 SELECT meter_id, contract_no, tag, target_tag, role, v8_mtype,
-       CAST(CASE WHEN any_billed = 1 AND billed = 0 THEN 'NOT_BILLED_OCT'
+       CAST(CASE WHEN any_billed = 1 AND billed = 0 THEN CASE WHEN role = 'RENTAL' THEN 'NOT_BILLED_OCT' ELSE 'NOT_BILLED_LAST' END
                  WHEN is_w = 1 THEN 'W_RENT_DUPLICATE' ELSE 'OWN_DORMANT' END AS varchar(30)) AS reason
 INTO dbo.stg_meter_drop
 FROM a
@@ -393,6 +476,7 @@ INSERT dbo.stg_flag (entity, contract_no, tag, ref, flag, severity, detail)
 SELECT 'meter', contract_no, tag, CAST(meter_id AS nvarchar), 'DUP_DROPPED', 'INFO',
        v8_mtype + N'（' + role + N'）在 ' + target_tag + N' 上有另一份' +
        CASE reason WHEN 'NOT_BILLED_OCT' THEN N'，10 月 V8 开单的是另一份 → 这份不迁移'
+                   WHEN 'NOT_BILLED_LAST' THEN N'，Master 最近一次开单的是另一份 → 这份不迁移'
                    WHEN 'W_RENT_DUPLICATE' THEN N'，这是同一台机器的 (W) rental，10 月两份都没收钱 → 留一般的 rental'
                    WHEN 'DORMANT_UNDER_LUMP' THEN N'：10 月 V8 用 .R / .C 整笔收这个合约的 rental，这台自己的 rental 没收 → 不迁移'
                    WHEN 'JEAN_TYPO_DUPLICATE' THEN N'：Jean 表的号码多了一个点，和没有点的那份重复 → 不迁移'
@@ -435,8 +519,10 @@ WITH base AS (
            -- ...or an October MIN line for less than the minimum (MR2610 for 00001143: 2.69 of an 80.00 minimum,
            -- printed without a block). A line for the full minimum is flat, or a top-up with nothing printed --
            -- the same money either way.
-           CASE WHEN m.new_code LIKE 'MIN[_]%' AND EXISTS (SELECT 1 FROM dbo.stg_oct_link k
-                     WHERE k.v8_meter_key = m.v8_meter_key AND (k.has_block = 1 OR ISNULL(k.amount, 0) < p.price))
+           -- The October evidence may sit on another meter of the same machine and code: Master re-created
+           -- CSSI 3800's MIN on 16/11 (MIN 1746, new meter; October billed the old one as a 73.09 top-up).
+           CASE WHEN m.new_code LIKE 'MIN[_]%' AND EXISTS (SELECT 1 FROM dbo.stg_meter m2 JOIN dbo.stg_oct_link k ON k.v8_meter_key = m2.v8_meter_key
+                     WHERE m2.target_tag = m.target_tag AND m2.new_code = m.new_code AND (k.has_block = 1 OR ISNULL(k.amount, 0) < p.price))
                 THEN 1 ELSE 0 END AS topup,
            -- One V8 rental meter can bill several units: "RENTAL HSI - 13 UNIT MEDIUM DUTY", 13 x 441.75
            -- (MR2610.1333). Which machines the 13 are is not in V8 (CR_UNRESOLVED), so the meter keeps the
@@ -646,6 +732,49 @@ JOIN dbo.stg_meter m ON m.meter_id = im.ItemMeterKey
 JOIN dbo.raw_cust_pums p ON p.tag = m.tag
 WHERE m.split_rule = 'PER_MACHINE_FOC' AND m.oct_curr IS NOT NULL;
 
+-- Same machine on a new CSSI in Master (stg_serial_move): a BK / CL meter with no billed reading of its own whose
+-- initial reading is below what the old CSSI last billed starts from the old CSSI's last billed reading. 00003640
+-- (G0030, from 1/12) has initial 0, but MR2611.0412 billed the machine 2JR02374 to BK 19,892 / CL 914 under
+-- 00002620: from 0 the first invoice would bill every copy the machine ever made. (00003710 / 00003711: Master
+-- already set the initial reading to the old CSSI's last one; nothing to do.)
+WITH lr AS (
+    SELECT TRY_CONVERT(bigint, t.serviceitemmetertypekey) AS v8k, dbo.fn_n(t.metertransreading) AS r, t.salesinvoicecode AS inv,
+           CASE WHEN TRY_CONVERT(datetime2, t.metertransdate) BETWEEN '2000-01-01' AND '2027-12-31'
+                THEN TRY_CONVERT(datetime2, t.metertransdate) ELSE TRY_CONVERT(datetime2, t.salesinvoicedate) END AS d,
+           ROW_NUMBER() OVER (PARTITION BY t.serviceitemmetertypekey
+                              ORDER BY TRY_CONVERT(datetime2, t.salesinvoicedate) DESC, TRY_CONVERT(bigint, t.salesinvoicekey) DESC,
+                                       TRY_CONVERT(bigint, t.serviceitemmetertranskey) DESC) AS rn
+    FROM dbo.raw_v8_metertrans t WHERE TRY_CONVERT(bigint, t.salesinvoicekey) > 0 AND t.cancelled = 'N'),
+om AS (
+    SELECT mv.new_tag, mv.old_tag, o.role, lr.r, lr.d, lr.inv,
+           ROW_NUMBER() OVER (PARTITION BY mv.new_tag, o.role ORDER BY lr.d DESC, lr.r DESC) AS rn
+    FROM dbo.stg_serial_move mv
+    JOIN dbo.stg_meter o ON o.target_tag = mv.old_tag AND o.role IN ('BK', 'CL')
+    JOIN lr ON lr.v8k = o.v8_meter_key AND lr.rn = 1
+    WHERE mv.held = 0)
+INSERT dbo.src_MeterTrans (MeterTransKey, ServiceItemMeterTypeKey, ServiceItemKey, MeterTypeCode, MeterTransDate, MeterTransReading,
+    SalesInvoiceDocKey, Remark, LastModified, CNDocKey, CNDocNo, CorrectedInvoiceDocKey, _contract, _tag)
+SELECT (SELECT ISNULL(MAX(MeterTransKey), 0) FROM dbo.src_MeterTrans) + ROW_NUMBER() OVER (ORDER BY im.ItemMeterKey),
+       im.ItemMeterKey, im.ItemKey, im.MeterTypeCode, om.d, CAST(om.r AS decimal(19,6)),
+       NULL, N'MIGRATION opening reading, same machine as ' + om.old_tag + N', V8 ' + om.inv, GETDATE(),
+       NULL, N'', NULL, im._contract, im._tag
+FROM dbo.src_ItemMeter im
+JOIN dbo.stg_meter m ON m.meter_id = im.ItemMeterKey
+JOIN om ON om.new_tag = m.target_tag AND om.role = m.role AND om.rn = 1
+WHERE m.is_flat = 'N' AND im.InitialReading < om.r
+  AND NOT EXISTS (SELECT 1 FROM dbo.src_MeterTrans t WHERE t.ServiceItemMeterTypeKey = im.ItemMeterKey);
+
+INSERT dbo.stg_flag (entity, contract_no, tag, ref, flag, severity, detail)
+SELECT 'meter', t._contract, t._tag, CAST(t.ServiceItemMeterTypeKey AS nvarchar), 'SERIAL_MOVED_OPENING', 'WARN',
+       t.MeterTypeCode + N'：Master 的 initial reading ' + CONVERT(nvarchar, CAST(im.InitialReading AS decimal(18,0)))
+       + N' 比同一台机器在旧 CSSI 最后开单的读数低 → 起始读数用 ' + CONVERT(nvarchar, CAST(t.MeterTransReading AS decimal(18,0)))
+       + N'（' + SUBSTRING(t.Remark, 28, 200) + N'）'
+       + CASE WHEN mv.old_end > '2026-11-30' THEN N'；旧的 ' + mv.old_tag + N' 到 ' + CONVERT(nvarchar, mv.old_end, 23)
+                   + N' 还会由 plug-in 开单：新的第一次开单前，起始读数要换成旧的最后一次开单的读数' ELSE N'' END
+FROM dbo.src_MeterTrans t JOIN dbo.src_ItemMeter im ON im.ItemMeterKey = t.ServiceItemMeterTypeKey
+LEFT JOIN dbo.stg_serial_move mv ON mv.new_tag = t._tag
+WHERE t.Remark LIKE N'MIGRATION opening reading, same machine%';
+
 INSERT dbo.stg_flag (entity, contract_no, tag, ref, flag, severity, detail)
 SELECT 'meter', im._contract, im._tag, CAST(im.ItemMeterKey AS nvarchar), 'NO_V8_READING', 'WARN',
        im.MeterTypeCode + N'：V8 没有开过单的读数；起始读数用 InitialReading ' + CONVERT(nvarchar, CAST(im.InitialReading AS decimal(18,0)))
@@ -719,4 +848,79 @@ DELETE FROM dbo.tgt_ItemMeter WHERE ItemKey IN (SELECT k FROM @i);
 DELETE FROM dbo.tgt_Item WHERE ContractKey IN (SELECT k FROM @c);
 DELETE FROM dbo.tgt_Contract WHERE ContractKey IN (SELECT k FROM @c);
 SELECT COUNT(*) AS contracts_left_out_debtor_missing FROM @c;
+GO
+/* ------------------------------------------------------------------ rental tax exemptions: follow Master (05/12)
+   phase3\03_taxexemption.sql writes TaxExemption (debtor + RA_n -> tax code) from this table, not straight from the
+   workbook. The workbook's TaxExemption sheet is the start; Master's latest monthly run decides the code:
+     - per customer, the rental lines of its LATEST MR month (raw_ac_rentaltax = the last three months);
+       the RA_n comes from Master's item code (RA-60MTH_E -> RA_60); one code on that customer's RA-<n>MTH lines
+       wins, else one code on all its rental lines, else Master gives no answer and the workbook stays.
+     - a workbook row whose code differs from Master's -> Master's code (A0045, G0028 to SV-E6; AT0082 RA_14 to
+       SV-EB2B6); a blank one -> Master's (P0098 RA_24).
+     - a debtor + RA_n the migration uses with no workbook row, where Master's code is not what AutoCount would put
+       without a row (Debtor.TaxCode, else the item's SV-6) -> a new row (AT0082 RA_15, CSSI 00003638).
+     - two workbook rows for one debtor + RA_n (TaxExemption is unique on it): Master's code, else SV-E6 (26/11).
+   The user agreed on 05/12: rental tax codes follow Master. */
+DROP TABLE IF EXISTS dbo.stg_taxex;
+WITH ln AS (
+    SELECT LTRIM(RTRIM(r.DebtorCode)) AS acc, r.TaxCode AS tax, r.DocNo,
+           CASE WHEN r.ItemCode LIKE 'RA-[0-9]%MTH%' AND SUBSTRING(r.ItemCode, 4, CHARINDEX('MTH', r.ItemCode) - 4) NOT LIKE '%[^0-9]%'
+                THEN 'RA_' + SUBSTRING(r.ItemCode, 4, CHARINDEX('MTH', r.ItemCode) - 4) END AS code,
+           DENSE_RANK() OVER (PARTITION BY LTRIM(RTRIM(r.DebtorCode)) ORDER BY LEFT(r.DocNo, 6) DESC) AS dr
+    FROM dbo.raw_ac_rentaltax r),
+by_code AS (SELECT acc, code, MIN(tax) AS tax, MAX(DocNo) AS doc FROM ln WHERE dr = 1 AND code IS NOT NULL
+            GROUP BY acc, code HAVING COUNT(DISTINCT tax) = 1),
+by_acc AS (SELECT acc, MIN(tax) AS tax, MAX(DocNo) AS doc, COUNT(DISTINCT tax) AS kinds FROM ln WHERE dr = 1 GROUP BY acc),
+wb AS (
+    SELECT TRY_CONVERT(int, x.src_row) AS src_row, LTRIM(RTRIM(x.AccNo)) AS acc, LTRIM(RTRIM(x.Item_Code)) AS code,
+           NULLIF(LTRIM(RTRIM(x.TaxCode)), '') AS tax, LEFT(ISNULL(LTRIM(RTRIM(x.SalesExemptionNo)), N''), 60) AS exno
+    FROM dbo.raw_map_taxex x WHERE ISNULL(LTRIM(RTRIM(x.AccNo)), '') <> '' AND ISNULL(LTRIM(RTRIM(x.Item_Code)), '') <> ''),
+mig AS (
+    SELECT t.DebtorCode AS acc, m.new_code AS code, MIN(t.ContractNo) AS contract_no
+    FROM dbo.stg_meter m JOIN dbo.tgt_Contract t ON t.ContractNo = m.contract_no
+    WHERE m.new_code LIKE 'RA[_]%' AND NOT EXISTS (SELECT 1 FROM dbo.stg_meter_drop d WHERE d.meter_id = m.meter_id)
+    GROUP BY t.DebtorCode, m.new_code),
+k AS (SELECT acc, code FROM wb UNION SELECT acc, code FROM mig),
+j AS (
+    SELECT k.acc, k.code, w.src_row, w.tax AS wb_tax, w.exno,
+           COALESCE(bc.tax, CASE WHEN ba.kinds = 1 THEN ba.tax END) AS master_tax,
+           COALESCE(bc.doc, CASE WHEN ba.kinds = 1 THEN ba.doc END) AS master_doc,
+           CASE WHEN bc.tax IS NOT NULL THEN 'CODE' WHEN ba.kinds = 1 THEN 'CUSTOMER' WHEN ba.kinds > 1 THEN 'MIXED' END AS master_how,
+           COALESCE(NULLIF(d.TaxCode, ''), NULLIF(i.TaxCode, ''), CASE WHEN k.code LIKE 'RA[_]%' THEN 'SV-6' END) AS default_tax,
+           CASE WHEN mg.acc IS NOT NULL THEN 1 ELSE 0 END AS migrated, mg.contract_no,
+           (SELECT MAX(w2.exno) FROM wb w2 WHERE w2.acc = k.acc AND w2.exno <> '') AS acc_exno, d.ExemptNo
+    FROM k
+    LEFT JOIN wb w ON w.acc = k.acc AND w.code = k.code
+    LEFT JOIN mig mg ON mg.acc = k.acc AND mg.code = k.code
+    LEFT JOIN by_code bc ON bc.acc = k.acc AND bc.code = k.code
+    LEFT JOIN by_acc ba ON ba.acc = k.acc
+    LEFT JOIN dbo.raw_ac_debtor d ON d.AccNo = k.acc
+    LEFT JOIN dbo.raw_ac_item i ON i.ItemCode = k.code)
+SELECT acc AS AccNo, code AS ItemCode, src_row, wb_tax, master_tax, master_doc, master_how, default_tax, migrated, contract_no,
+       COALESCE(master_tax, wb_tax) AS TaxCode,
+       CASE WHEN src_row IS NOT NULL THEN exno ELSE LEFT(COALESCE(acc_exno, NULLIF(ExemptNo, ''), N''), 60) END AS SalesExemptionNo,
+       CASE WHEN src_row IS NULL THEN 'MASTER_ADD'
+            WHEN wb_tax IS NULL AND master_tax IS NOT NULL THEN 'MASTER_FILL'
+            WHEN master_tax IS NOT NULL AND master_tax <> wb_tax THEN 'MASTER_CHANGE'
+            ELSE 'WORKBOOK' END AS src,
+       CASE WHEN src_row IS NOT NULL OR (migrated = 1 AND master_tax IS NOT NULL AND master_tax <> ISNULL(default_tax, ''))
+            THEN 1 ELSE 0 END AS keep,
+       ROW_NUMBER() OVER (PARTITION BY acc, code ORDER BY CASE WHEN wb_tax = master_tax THEN 0 WHEN wb_tax = 'SV-E6' THEN 1 ELSE 2 END, src_row) AS rn
+INTO dbo.stg_taxex
+FROM j;
+GO
+/* keep = 1 AND rn = 1 is what 03_taxexemption.sql writes; the rest stays here for the report */
+INSERT dbo.stg_flag (entity, contract_no, tag, ref, flag, severity, detail)
+SELECT 'tax', contract_no, NULL, AccNo + N' ' + ItemCode, 'TAX_FOLLOW_MASTER', 'INFO',
+       AccNo + N' ' + ItemCode + N'：' +
+       CASE src WHEN 'MASTER_CHANGE' THEN N'工作簿 ' + wb_tax + N' → 照 Master 改 ' + master_tax
+                WHEN 'MASTER_FILL' THEN N'工作簿空白 → 照 Master 填 ' + master_tax
+                ELSE N'工作簿没有这一行 → 照 Master 加 ' + master_tax + N'（不加的话会收 ' + ISNULL(default_tax, N'?') + N'）' END
+       + N'（' + master_doc + N'）'
+FROM dbo.stg_taxex WHERE keep = 1 AND rn = 1 AND src <> 'WORKBOOK';
+INSERT dbo.stg_flag (entity, contract_no, tag, ref, flag, severity, detail)
+SELECT 'tax', contract_no, NULL, AccNo + N' ' + ItemCode, 'TAX_MASTER_MIXED', 'WARN',
+       AccNo + N' ' + ItemCode + N'：Master 最近一个月的租金有两种以上税码，' +
+       CASE WHEN keep = 1 THEN N'用 ' + TaxCode + N'（工作簿）' ELSE N'没有行，会收 ' + ISNULL(default_tax, N'?') END
+FROM dbo.stg_taxex WHERE migrated = 1 AND master_how = 'MIXED' AND rn = 1;
 GO

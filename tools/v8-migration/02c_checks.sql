@@ -99,10 +99,10 @@ INSERT @chk SELECT 'AUTOCOUNT', 'Dept', 'Contract.DeptNo in Dept', COUNT(*), ''
     FROM dbo.tgt_Contract c WHERE c.DeptNo <> '' AND NOT EXISTS (SELECT 1 FROM AED_ATPNEW.dbo.Dept d WHERE d.DeptNo = c.DeptNo);
 INSERT @chk SELECT 'AUTOCOUNT', 'Project', 'Contract.ProjNo in Project', COUNT(*), ''
     FROM dbo.tgt_Contract c WHERE c.ProjNo <> '' AND NOT EXISTS (SELECT 1 FROM AED_ATPNEW.dbo.Project p WHERE p.ProjNo = c.ProjNo);
-INSERT @chk SELECT 'AUTOCOUNT', 'Item', 'meter type item code exists now or is one of the 34 to create', COUNT(*), ''
+INSERT @chk SELECT 'AUTOCOUNT', 'Item', 'meter type item code exists now or is on the list to create (stg_newitem)', COUNT(*), ''
     FROM (SELECT StockCode AS code FROM dbo.tgt_MeterType UNION SELECT ACItemCode FROM dbo.src_MeterType_update) t
     WHERE NOT EXISTS (SELECT 1 FROM AED_ATPNEW.dbo.Item a WHERE a.ItemCode = t.code)
-      AND NOT EXISTS (SELECT 1 FROM dbo.raw_map_newitem n WHERE n.code = t.code);
+      AND NOT EXISTS (SELECT 1 FROM dbo.stg_newitem n WHERE n.code = t.code);
 INSERT @chk SELECT 'SHAPE', 'zSCP2_Contract', 'every contract has an item', COUNT(*), ''
     FROM dbo.tgt_Contract c WHERE NOT EXISTS (SELECT 1 FROM dbo.tgt_Item i WHERE i.ContractKey = c.ContractKey);
 INSERT @chk SELECT 'SHAPE', 'zSCP2_Contract', 'every contract has a meter', COUNT(*), ''

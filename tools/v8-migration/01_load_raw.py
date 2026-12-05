@@ -103,6 +103,13 @@ for t, q in {
     "raw_ac_term": "SELECT DisplayTerm, Terms FROM %s.dbo.Terms" % BOOK_DB,
     "raw_ac_itemgroup": "SELECT ItemGroup, Description, SalesCode FROM %s.dbo.ItemGroup" % BOOK_DB,
     "raw_ac_taxexemption": "SELECT AccNo, ItemCode, SalesExemptionNo, TaxCode FROM %s.dbo.TaxExemption" % BOOK_DB,
+    # rental lines of the last three monthly runs (Master's own invoices, synced in): which tax code Master uses now
+    # for each customer's rental -- 02b builds stg_taxex from it (05/12, "follow Master")
+    "raw_ac_rentaltax": "SELECT h.DocNo, h.DocDate, h.DebtorCode, d.Seq, d.ItemCode, d.Description, d.SubTotal, d.TaxCode "
+                        "FROM %s.dbo.IVDTL d JOIN %s.dbo.IV h ON h.DocKey=d.DocKey "
+                        "WHERE h.DocNo LIKE 'MR%%' AND h.Cancelled='F' AND d.ItemCode LIKE 'RA%%' AND h.DocDate >= "
+                        "(SELECT DATEADD(month, -3, MAX(DocDate)) FROM %s.dbo.IV WHERE DocNo LIKE 'MR%%')"
+                        % (BOOK_DB, BOOK_DB, BOOK_DB),
 }.items():
     rows = cur.execute(q).fetchall()
     head = [d[0] for d in cur.description]

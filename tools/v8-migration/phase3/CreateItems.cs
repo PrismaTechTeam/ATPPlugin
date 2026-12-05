@@ -5,9 +5,10 @@ using System.IO;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 
-// Phase 3, step 2 -- the 34 charge items of decision B (Jean's Migration Stock Codes + MIN_n / MR_PLO), created
+// Phase 3, step 2 -- the charge items of decision B (34 on the sheet, 35 with RA_15) (Jean's Migration Stock Codes + MIN_n / MR_PLO), created
 // through AutoCount's own ItemDataAccess so every Item / ItemUOM row is what AutoCount itself would write.
-// The list comes from ATP_MIG.dbo.raw_map_newitem (the "要新建的item" sheet).
+// The list comes from ATP_MIG.dbo.stg_newitem: the "要新建的item" sheet, plus any RA_n a Master meter needs
+// that the sheet lacks (02a_stage.sql; RA_15 on 05/12).
 //   METER items -> group M001 (SalesCode 5002), no tax code (V8 meter lines carry none)
 //   RA_n        -> group R004 (SalesCode 5005), tax SV-6 (exempt debtors get theirs from TaxExemption)
 //   all         -> e-Invoice classification 022, not stock-controlled, no serial
@@ -52,8 +53,8 @@ static class CreateItems
         DataTable list = new DataTable();
         using (SqlConnection cn = new SqlConnection("Server=localhost,1433;Database=ATP_MIG;User Id=sa;Password=rs6663;"))
         using (SqlDataAdapter da = new SqlDataAdapter(
-            "SELECT LTRIM(RTRIM(code)) AS code, LTRIM(RTRIM(col)) AS descr, item_group, LTRIM(RTRIM(UOM)) AS uom, " +
-            "LTRIM(RTRIM(Item_Type)) AS itype FROM dbo.raw_map_newitem ORDER BY TRY_CONVERT(int, src_row)", cn))
+            "SELECT code, col AS descr, item_group, UOM AS uom, " +
+            "Item_Type AS itype FROM dbo.stg_newitem ORDER BY src_row", cn))
             da.Fill(list);
 
         int made = 0, kept = 0;
