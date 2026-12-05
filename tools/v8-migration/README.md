@@ -55,12 +55,19 @@ decision-B code of the meters it lists. Snapshot 20261204_1146 against 24/11:
 
 ## Phase 3 (run 25/11 and 26/11 on AED_ATPNEW; re-run after every mapping change)
 
+05/12 12:06-12:15: steps 1-6 on AED_ATPNEW (plug-in 1.5.0.16), user's OK, write lock `owner: plugin`. Backup
+`AED_ATPNEW_prePhase3_20261205.bak` (573 MB, verified); 1 item created (RA_15); TaxExemption 6 changed + 4 added = 187;
+03b: 1,149 contracts / 2,176 machines / 5,144 meters / 3,467 opening readings / 13 rules, 92 ladder 0.00 bands added
+(the plug-in's FreeBandToFreeQty migration moves them into the meters' Free Qty on its next load; ItemDebtorHistory is
+backfilled on that load too). Steps 7-10 wait for the plug-in builds that add their columns.
+
 1. `BACKUP DATABASE AED_ATPNEW TO DISK = N'...' WITH COPY_ONLY`
 2. Debtor **3000-P0103** (CSSI 00003595) is not in the 24/11 book: 02b leaves any contract whose debtor is missing
    out of `tgt_*` (flag DEBTOR_NOT_IN_AC stays). Nothing is invented in the customer's book.
 3. `phase3\01_itemgroups.sql` in AED_ATPNEW — groups M001 (SalesCode 5002) and R004 (SalesCode 5005).
 4. `phase3\createitems.exe AED_ATPNEW --confirm` — the 35 items of `ATP_MIG.dbo.stg_newitem` (source `CreateItems.cs`).
-5. `phase3\03_taxexemption.sql` in AED_ATPNEW — 187 rows from `ATP_MIG.dbo.stg_taxex` (24 SV-E6, 163 SV-EB2B6).
+5. `phase3\03_taxexemption.sql` in AED_ATPNEW — 187 rows from `ATP_MIG.dbo.stg_taxex` (24 SV-E6, 163 SV-EB2B6);
+   a row an earlier run wrote on a migration item takes the code staging has now.
 6. `phase3\03b_load_AED_ATPNEW.sql` in AED_ATPNEW — one transaction: removes earlier `CreatedBy='MIGRATION'` rows,
    adds grades / ladders / meter types (BK, CL get ACItemCode MR_BK / MR_CL), then contracts → items → meters →
    opening readings → waive rules with keys mapped; counts must equal staging or it rolls back. The key map is kept
