@@ -43,6 +43,7 @@ namespace ATPShadowMain
             list.Add(new CatalogEntry("Service Contract", "New Service Contract",      db => new ServiceContract_Form(db)));
             list.Add(new CatalogEntry("Service Contract", "Service Contract Inquiry",  db => new ServiceContractInquiry_Form(db)));
             list.Add(new CatalogEntry("Service Contract", "Outstanding Contract Item", db => new OutstandingServiceContractItem_Form(db)));
+            list.Add(new CatalogEntry("Service Contract", "Contract Card Inquiry",     db => new ContractCardInquiry_Form(db)));
 
             // --- Service Item ---
             list.Add(new CatalogEntry("Service Item", "Maintain Service Item",        db => new ServiceItemLst_Form(db)));
