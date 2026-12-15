@@ -600,7 +600,9 @@ namespace ServiceContractPhotocopier.Classes
             if (ln.ConsolKey > 0 && ln.ConsolLineMode != '\0' && !ln.IsCommittedMin && (ln.IsRental || ln.IsWaiveMeter))
             {
                 if (ln.ConsolLineMode != ScpRentalConsol.LINE_TOTAL) return null;
-                return (ln.IsWaiveMeter ? "RCW|" : "RCT|") + ln.ConsolKey + "|" + (ln.ACItemCode ?? "");
+                // one total line per member line text (blank = one for all): PPD SEGAMAT ZONE D / ZONE C
+                return (ln.IsWaiveMeter ? "RCW|" : "RCT|") + ln.ConsolKey + "|" + (ln.ACItemCode ?? "") + "|"
+                       + (ln.ConsolLineGroup ?? "").Trim().ToUpperInvariant();
             }
             // A waive follows its RENTAL. Machines sharing a rental line print one rental row, so the
             // credits against that rental print one row too -- three machines each freeing their own

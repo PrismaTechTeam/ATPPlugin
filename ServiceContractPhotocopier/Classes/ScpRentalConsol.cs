@@ -354,6 +354,7 @@ namespace ServiceContractPhotocopier.Classes
                     ln.ConsolName = c.DisplayName;
                     RentalConsolMember m;
                     string text = member.TryGetValue(ln.ItemKey, out m) ? (m.LineText ?? "").Trim() : "";
+                    ln.ConsolLineGroup = c.LineMode == LINE_TOTAL ? text : "";
                     if (text.Length == 0)
                     {
                         string dn;

@@ -194,6 +194,11 @@ namespace ServiceContractPhotocopier.Classes
         /// <summary>What the machine's rental line says after "MONTHLY RENTAL (n/N)" on the consolidated
         /// invoice -- Master Accounting prints the school ("SK TENGGAROH 3").</summary>
         public string ConsolLineText = "";
+        /// <summary>'T' (one total line) only: the member's OWN line text, typed on the consolidation (never the
+        /// customer-name fallback). Machines with different texts print one total line each, named by the text:
+        /// PPD SEGAMAT "MONTHLY RENTAL (23/36) ZONE D" 19 x 131.0679 + "... ZONE C" 15 x (MR2612.0002). Blank = one
+        /// total line named by the consolidation, as before.</summary>
+        public string ConsolLineGroup = "";
     }
 
     /// <summary>
@@ -1375,7 +1380,8 @@ namespace ServiceContractPhotocopier.Classes
                 && head.IndexOf(counter.Trim(), StringComparison.OrdinalIgnoreCase) < 0)
                 head += counter;
             if (total ? AllFree(row) : ln.FreeThisMonth) head += " - FOC";
-            string who = total ? (ln.ConsolName ?? "").Trim() : (ln.ConsolLineText ?? "").Trim();
+            string group = (ln.ConsolLineGroup ?? "").Trim();
+            string who = total ? (group.Length > 0 ? group : (ln.ConsolName ?? "").Trim()) : (ln.ConsolLineText ?? "").Trim();
             if (who.Length > 0) head += " " + who;
             if (!ln.NewMoneyRules) return head;
 
