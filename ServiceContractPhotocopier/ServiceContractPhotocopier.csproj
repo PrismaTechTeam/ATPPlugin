@@ -923,6 +923,12 @@
     <Compile Include="Service Contract\Operation Forms\ContractCardInquiry_Form.Designer.cs">
       <DependentUpon>ContractCardInquiry_Form.cs</DependentUpon>
     </Compile>
+    <Compile Include="Service Contract\Operation Forms\MachineTransactions_Form.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="Service Contract\Operation Forms\MachineTransactions_Form.Designer.cs">
+      <DependentUpon>MachineTransactions_Form.cs</DependentUpon>
+    </Compile>
     <Compile Include="Meter Reading\Operation Forms\MeterListingInquiry_Form.cs">
       <SubType>Form</SubType>
     </Compile>
@@ -1503,6 +1509,9 @@
     </EmbeddedResource>
     <EmbeddedResource Include="Service Contract\Operation Forms\ContractCardInquiry_Form.resx">
       <DependentUpon>ContractCardInquiry_Form.cs</DependentUpon>
+    </EmbeddedResource>
+    <EmbeddedResource Include="Service Contract\Operation Forms\MachineTransactions_Form.resx">
+      <DependentUpon>MachineTransactions_Form.cs</DependentUpon>
     </EmbeddedResource>
     <EmbeddedResource Include="Meter Reading\Operation Forms\MeterListingInquiry_Form.resx">
       <DependentUpon>MeterListingInquiry_Form.cs</DependentUpon>

@@ -50,6 +50,7 @@ namespace ServiceContractPhotocopier.ServiceContract.OperationForms
             GridMachine.DataSource = null;
             PrepareMachineGrid();
             UpdateLegend();
+            LoadDoubleClickChoice();
         }
 
         // ───────────────────── AutoCount grid tools (user 11/12/2026: "all the gridview features from the AutoCount gridcontrol") ─────────────────────
@@ -65,7 +66,7 @@ namespace ServiceContractPhotocopier.ServiceContract.OperationForms
         private readonly System.Collections.Generic.Dictionary<GridView, AutoCount.XtraUtils.CustomizeGridLayout> _layoutDetail =
             new System.Collections.Generic.Dictionary<GridView, AutoCount.XtraUtils.CustomizeGridLayout>();
 
-        private static AutoCount.XtraUtils.CustomizeGridLayout NewLayout(string key, GridView view)
+        internal static AutoCount.XtraUtils.CustomizeGridLayout NewLayout(string key, GridView view)
         {
             try
             {
@@ -202,6 +203,7 @@ namespace ServiceContractPhotocopier.ServiceContract.OperationForms
         private void Form_KeyDown(object sender, KeyEventArgs e)
         {
             if (e.KeyCode == Keys.F5) { RunInquiry(); e.Handled = true; }
+            else if (e.KeyCode == Keys.F6) { OpenTransactions(); e.Handled = true; }
             else if (e.KeyCode == Keys.F9) { BtnExport_Click(this, EventArgs.Empty); e.Handled = true; }
         }
 
@@ -520,10 +522,89 @@ namespace ServiceContractPhotocopier.ServiceContract.OperationForms
         {
             DevExpress.XtraGrid.Views.Grid.ViewInfo.GridHitInfo hit =
                 GridViewMachine.CalcHitInfo(GridMachine.PointToClient(Control.MousePosition));
-            if (hit.InRow) OpenContract();
+            if (!hit.InRow) return;
+            if (CmbDoubleClick.SelectedIndex == 1) OpenContract();
+            else OpenTransactions();
+        }
+
+        // ───────────────────── what a double-click opens (user 14/12/2026) ─────────────────────
+        // Default = the machine's Transactions; the page's "Double-click a row opens:" box can switch it to the
+        // Contract. Remembered per AutoCount user on this PC in %LOCALAPPDATA%\ATP\ContractCardInquiry.txt
+        // (lines "DoubleClick.<user>=Transactions|Contract"); nothing is written to the book.
+
+        private const string DBLCLICK_TRANSACTIONS = "Transactions";
+        private const string DBLCLICK_CONTRACT = "Contract";
+        private bool _loadingChoice;
+
+        private static string ChoiceFile()
+        {
+            return System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "ATP", "ContractCardInquiry.txt");
+        }
+
+        private static string ChoiceKey()
+        {
+            string user = "";
+            try { if (UserSession.CurrentUserSession != null) user = UserSession.CurrentUserSession.LoginUserID; } catch { }
+            return "DoubleClick." + (string.IsNullOrEmpty(user) ? "*" : user.Trim().ToUpperInvariant()) + "=";
+        }
+
+        private void LoadDoubleClickChoice()
+        {
+            _loadingChoice = true;
+            try
+            {
+                int index = 0;
+                string file = ChoiceFile();
+                if (System.IO.File.Exists(file))
+                {
+                    string key = ChoiceKey();
+                    foreach (string line in System.IO.File.ReadAllLines(file))
+                        if (line.StartsWith(key, StringComparison.OrdinalIgnoreCase))
+                            index = line.Substring(key.Length).Trim() == DBLCLICK_CONTRACT ? 1 : 0;
+                }
+                CmbDoubleClick.SelectedIndex = index;
+            }
+            catch { CmbDoubleClick.SelectedIndex = 0; }   // a preference must never stop the screen
+            finally { _loadingChoice = false; }
+        }
+
+        private void CmbDoubleClick_SelectedIndexChanged(object sender, EventArgs e)
+        {
+            if (_loadingChoice) return;
+            try
+            {
+                string file = ChoiceFile();
+                string key = ChoiceKey();
+                System.Collections.Generic.List<string> lines = new System.Collections.Generic.List<string>();
+                if (System.IO.File.Exists(file))
+                    foreach (string line in System.IO.File.ReadAllLines(file))
+                        if (!line.StartsWith(key, StringComparison.OrdinalIgnoreCase)) lines.Add(line);
+                lines.Add(key + (CmbDoubleClick.SelectedIndex == 1 ? DBLCLICK_CONTRACT : DBLCLICK_TRANSACTIONS));
+                System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(file));
+                System.IO.File.WriteAllLines(file, lines.ToArray());
+            }
+            catch { }   // not remembered this time - the choice still works until the screen closes
         }
 
         private void BtnOpenContract_Click(object sender, EventArgs e) { OpenContract(); }
+
+        private void BtnTransactions_Click(object sender, EventArgs e) { OpenTransactions(); }
+
+        /// <summary>User 14/12/2026: pick a machine, see its invoices (no + date + time), meter usage and rental; double-click opens the invoice.</summary>
+        private void OpenTransactions()
+        {
+            DataRow r = Current();
+            if (r == null)
+            {
+                XtraMessageBox.Show("Select a machine row first.", "Transactions");
+                return;
+            }
+            using (MachineTransactions_Form f = new MachineTransactions_Form(_dbSetting, Convert.ToInt64(r["ItemKey"])))
+            {
+                f.ShowDialog(this);
+            }
+        }
 
         private void OpenContract()
         {

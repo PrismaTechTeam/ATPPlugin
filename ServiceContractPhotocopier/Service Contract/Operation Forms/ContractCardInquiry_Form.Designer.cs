@@ -53,8 +53,11 @@ namespace ServiceContractPhotocopier.ServiceContract.OperationForms
             this.ChkHighlight = new DevExpress.XtraEditors.CheckEdit();
             this.BtnInquiry = new DevExpress.XtraEditors.SimpleButton();
             this.BtnOpenContract = new DevExpress.XtraEditors.SimpleButton();
+            this.BtnTransactions = new DevExpress.XtraEditors.SimpleButton();
             this.BtnExport = new DevExpress.XtraEditors.SimpleButton();
             this.LblHint = new DevExpress.XtraEditors.LabelControl();
+            this.LblDoubleClick = new DevExpress.XtraEditors.LabelControl();
+            this.CmbDoubleClick = new DevExpress.XtraEditors.ComboBoxEdit();
             this.LblLegend = new DevExpress.XtraEditors.LabelControl();
             this.GridMachine = new DevExpress.XtraGrid.GridControl();
             this.GridViewMachine = new DevExpress.XtraGrid.Views.Grid.GridView();
@@ -84,6 +87,7 @@ namespace ServiceContractPhotocopier.ServiceContract.OperationForms
             ((System.ComponentModel.ISupportInitialize)(this.SluContractView)).BeginInit();
             ((System.ComponentModel.ISupportInitialize)(this.TxtSearch.Properties)).BeginInit();
             ((System.ComponentModel.ISupportInitialize)(this.CmbStatus.Properties)).BeginInit();
+            ((System.ComponentModel.ISupportInitialize)(this.CmbDoubleClick.Properties)).BeginInit();
             ((System.ComponentModel.ISupportInitialize)(this.CmbExpiry.Properties)).BeginInit();
             ((System.ComponentModel.ISupportInitialize)(this.DtExpiryFrom.Properties.CalendarTimeProperties)).BeginInit();
             ((System.ComponentModel.ISupportInitialize)(this.DtExpiryFrom.Properties)).BeginInit();
@@ -126,8 +130,11 @@ namespace ServiceContractPhotocopier.ServiceContract.OperationForms
             this.PanelFilter.Controls.Add(this.GrpFilter);
             this.PanelFilter.Controls.Add(this.BtnInquiry);
             this.PanelFilter.Controls.Add(this.BtnOpenContract);
+            this.PanelFilter.Controls.Add(this.BtnTransactions);
             this.PanelFilter.Controls.Add(this.BtnExport);
             this.PanelFilter.Controls.Add(this.LblHint);
+            this.PanelFilter.Controls.Add(this.LblDoubleClick);
+            this.PanelFilter.Controls.Add(this.CmbDoubleClick);
             this.PanelFilter.Controls.Add(this.LblLegend);
             this.PanelFilter.Dock = System.Windows.Forms.DockStyle.Top;
             this.PanelFilter.Location = new System.Drawing.Point(0, 56);
@@ -386,12 +393,22 @@ namespace ServiceContractPhotocopier.ServiceContract.OperationForms
             this.BtnOpenContract.Text = "Open Contract";
             this.BtnOpenContract.Click += new System.EventHandler(this.BtnOpenContract_Click);
             //
+            // BtnTransactions
+            //
+            this.BtnTransactions.Location = new System.Drawing.Point(932, 8);
+            this.BtnTransactions.Name = "BtnTransactions";
+            this.BtnTransactions.Size = new System.Drawing.Size(150, 50);
+            this.BtnTransactions.TabIndex = 3;
+            this.BtnTransactions.Text = "Transactions (F6)";
+            this.BtnTransactions.ToolTip = "The selected machine's invoices, meter usage and rental (double-click a row there to open the invoice).";
+            this.BtnTransactions.Click += new System.EventHandler(this.BtnTransactions_Click);
+            //
             // BtnExport
             //
-            this.BtnExport.Location = new System.Drawing.Point(932, 8);
+            this.BtnExport.Location = new System.Drawing.Point(1088, 8);
             this.BtnExport.Name = "BtnExport";
             this.BtnExport.Size = new System.Drawing.Size(150, 50);
-            this.BtnExport.TabIndex = 3;
+            this.BtnExport.TabIndex = 4;
             this.BtnExport.Text = "Export (F9)";
             this.BtnExport.Click += new System.EventHandler(this.BtnExport_Click);
             //
@@ -399,11 +416,35 @@ namespace ServiceContractPhotocopier.ServiceContract.OperationForms
             //
             this.LblHint.Appearance.ForeColor = System.Drawing.Color.FromArgb(((int)(((byte)(110)))), ((int)(((byte)(110)))), ((int)(((byte)(110)))));
             this.LblHint.Appearance.Options.UseForeColor = true;
-            this.LblHint.Location = new System.Drawing.Point(620, 66);
+            this.LblHint.Location = new System.Drawing.Point(620, 91);
             this.LblHint.Name = "LblHint";
-            this.LblHint.Size = new System.Drawing.Size(620, 40);
+            this.LblHint.Size = new System.Drawing.Size(620, 13);
             this.LblHint.TabIndex = 4;
-            this.LblHint.Text = "One row per machine (service item). Click a row to see its meters, owners, serial movements and billing below.\r\nDouble-click a row (or Open Contract) to open its service contract.";
+            this.LblHint.Text = "One row per machine (service item). Click a row to see its meters, owners, serial movements and billing below.";
+            //
+            // LblDoubleClick
+            //
+            this.LblDoubleClick.Location = new System.Drawing.Point(620, 67);
+            this.LblDoubleClick.Name = "LblDoubleClick";
+            this.LblDoubleClick.Size = new System.Drawing.Size(128, 13);
+            this.LblDoubleClick.TabIndex = 6;
+            this.LblDoubleClick.Text = "Double-click a row opens:";
+            //
+            // CmbDoubleClick
+            //
+            this.CmbDoubleClick.EditValue = "Transactions (invoices, meter usage, rental)";
+            this.CmbDoubleClick.Location = new System.Drawing.Point(752, 64);
+            this.CmbDoubleClick.Name = "CmbDoubleClick";
+            this.CmbDoubleClick.Properties.Buttons.AddRange(new DevExpress.XtraEditors.Controls.EditorButton[] {
+            new DevExpress.XtraEditors.Controls.EditorButton(DevExpress.XtraEditors.Controls.ButtonPredefines.Combo)});
+            this.CmbDoubleClick.Properties.Items.AddRange(new object[] {
+            "Transactions (invoices, meter usage, rental)",
+            "Contract"});
+            this.CmbDoubleClick.Properties.TextEditStyle = DevExpress.XtraEditors.Controls.TextEditStyles.DisableTextEditor;
+            this.CmbDoubleClick.Size = new System.Drawing.Size(260, 20);
+            this.CmbDoubleClick.TabIndex = 7;
+            this.CmbDoubleClick.ToolTip = "Your choice is remembered on this PC for your AutoCount user. The buttons Transactions (F6) and Open Contract always do their own.";
+            this.CmbDoubleClick.SelectedIndexChanged += new System.EventHandler(this.CmbDoubleClick_SelectedIndexChanged);
             //
             // LblLegend
             //
@@ -609,6 +650,7 @@ namespace ServiceContractPhotocopier.ServiceContract.OperationForms
             ((System.ComponentModel.ISupportInitialize)(this.DtExpiryFrom.Properties)).EndInit();
             ((System.ComponentModel.ISupportInitialize)(this.DtExpiryFrom.Properties.CalendarTimeProperties)).EndInit();
             ((System.ComponentModel.ISupportInitialize)(this.CmbExpiry.Properties)).EndInit();
+            ((System.ComponentModel.ISupportInitialize)(this.CmbDoubleClick.Properties)).EndInit();
             ((System.ComponentModel.ISupportInitialize)(this.CmbStatus.Properties)).EndInit();
             ((System.ComponentModel.ISupportInitialize)(this.TxtSearch.Properties)).EndInit();
             ((System.ComponentModel.ISupportInitialize)(this.SluContractView)).EndInit();
@@ -654,8 +696,11 @@ namespace ServiceContractPhotocopier.ServiceContract.OperationForms
         private DevExpress.XtraEditors.LabelControl LblLegend;
         private DevExpress.XtraEditors.SimpleButton BtnInquiry;
         private DevExpress.XtraEditors.SimpleButton BtnOpenContract;
+        private DevExpress.XtraEditors.SimpleButton BtnTransactions;
         private DevExpress.XtraEditors.SimpleButton BtnExport;
         private DevExpress.XtraEditors.LabelControl LblHint;
+        private DevExpress.XtraEditors.LabelControl LblDoubleClick;
+        private DevExpress.XtraEditors.ComboBoxEdit CmbDoubleClick;
         private DevExpress.XtraGrid.GridControl GridMachine;
         private DevExpress.XtraGrid.Views.Grid.GridView GridViewMachine;
         private DevExpress.XtraEditors.SplitterControl SplitterDetail;
