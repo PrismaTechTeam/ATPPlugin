@@ -90,7 +90,11 @@ backfilled on that load too). Steps 7-10 wait for the plug-in builds that add th
    1/2/2025 x 36; accrual), deactivates the two fake contracts, and creates the consolidations (code = the fake CSSI,
    the agreement as Ref, billing day 20; Mersing one line per machine with Master Accounting's own line text, Segamat
    one total line). It stops unless the Tax Exemption gives SV-EB2B6. Same guards as step 7; re-running changes nothing.
-   **Re-run it after every 03b reload.** 27/11: run on the copy AED_ATPNEW_REPLAYRC only, NOT on AED_ATPNEW.
+   **Re-run it after every 03b reload.** 27/11: run on the copy AED_ATPNEW_REPLAYRC only. **15/12/2026: run on AED_ATPNEW_TEST
+   and AED_ATPNEW** (user "please proceed" after report 09's serial check: the two fake CSSI carried real machines' serials and
+   would have billed 240.78 instead of 6,260.28 / 4,456.31); undo `phase3\05_rental_consolidation_undo.sql` (keys in
+   `ATP_MIG.dbo.fix20261215_rc`). Checked against Master's December bills: MR2612.0003 26 x 240.78 = 6,260.28 (22/24),
+   MR2612.0002 34 x 131.0679 = 4,456.31 (23/36), SV-EB2B6.
 9. **Only after the plug-in build with Renew is installed** (its migrations add `zSCP2_ContractRenewal`), after step 8:
    `phase3\renewals.exe AED_ATPNEW` (check + preview only), then `phase3\renewals.exe AED_ATPNEW --apply` ("06_renewals").
    Contracts Master Accounting renewed IN PLACE by hand, renewed with the plug-in's own `ScpContractRenewal` (the class the
@@ -116,6 +120,54 @@ backfilled on that load too). Steps 7-10 wait for the plug-in builds that add th
    the columns exist); stops on a V8 meter type the new machine does not have; re-running changes nothing. Build: see the header
    of `Replacements.cs` (plug-in dir `REPLACE_PLUGIN_DIR`, default `bin\RM`). **Re-run it after every 03b reload.**
    27/11: run on the copy AED_ATPNEW_REPLAYRM only, NOT on AED_ATPNEW.
+
+11. Contract-number fix, after step 10: `sqlcmd -I -b ... -d AED_ATPNEW -i phase3\08_contract_cssi00002217.sql` (undo:
+   `08_contract_cssi00002217_undo.sql`). User 15/12: "change the Contract No to CSSI 00002217, not 3643 ... this is together".
+   Jean's list named the group CSSI 00002217.01-.13 (+ .C) "CSSI 3643" and gave CSSI 00002217.14 its own contract; Master bills
+   all 14 on one invoice "Billing- [CSSI 00002217.C]". The step renames the contract to CSSI 00002217, moves .14 in (Pos = CSSI
+   order), deletes the empty .14 contract, and writes MIGRATION-FIX audit rows; backups in `ATP_MIG.dbo.fix20261215_*`.
+   Re-running prints "already done". **Re-run it after every 03b reload.** 15/12: run on AED_ATPNEW_TEST and AED_ATPNEW.
+
+12. Machine moved, after step 11: `sqlcmd -I -b ... -d AED_ATPNEW -i phase3\09_serial_moved_2XP14061.sql` (undo `..._undo.sql`).
+   Serial 2XP14061: CSSI 00001862 (UPPPJ, Master expiry 31/10/2026, last bill MR2611.0102) -> CSSI 00003579 (DIKABATAS from
+   01/12/2026), checked on the live Master 15/12. The 02b rule (stg_serial_move) was not applied to this pair: the old one
+   now ends and is inactive from 30/11/2026, the new one opens at BK 111,226 / CL 72,460 (03/11/2026) instead of Master's 0.
+   Backup `ATP_MIG.dbo.fix20261215_2xp`. **Re-run after every 03b reload.** 15/12: run on AED_ATPNEW_TEST and AED_ATPNEW.
+
+13. Reactivate the two auto-expired contracts Master still bills, after step 12: `phase3\10_reactivate_cssi3850_3906.sql` (undo
+   `..._undo.sql`, backup `ATP_MIG.dbo.fix20261215_react`). User 15/12 "1 ok". CSSI 3850 (PUSAT JAGAAN, 1 machine) and CSSI 3906
+   (SKY ACTIVE, 14 machines) have Master expiry 14/11/2026; the plug-in's expiry auto-retire stopped them on 01/12, but Master
+   still has the service items active and billed November (MR2611.1171, MR2611.0142, MR2611.1731). Same as the migration's
+   expiry option 4: contract + machines provisional expiry 28/02/2027, contract active again, original date in the Note.
+   **Only on a book where they were auto-expired** (the script stops otherwise). 15/12: AED_ATPNEW_TEST, AED_ATPNEW.
+
+14. Merge four split groups, after step 13: `phase3\11_merge_split_contracts.sql` (undo `..._undo.sql`, backups
+   `ATP_MIG.dbo.fix20261215m_*`). User 15/12 "2 ok". Jean's list split four groups Master bills on one invoice:
+   CSSI 00002165.2 -> CSSI 3882 ([CSSI 00002165.C]), CSSI 00002471.1 -> CSSI 3870 ([CSSI 00002471.C]), CSSI 3688 -> CSSI 3687
+   ([CSSI 00002935.R] + [.C]), CSSI 3798 KENSINGTON 18 machines -> CSSI 3800 ([CSSI 00001781.C] on CSSI 00003506). Same method as
+   step 11 (machines move, empty contract deleted, ownership follows, Pos = CSSI order, MIGRATION-FIX audit). Also deletes CSSI
+   3688's 6 meters (RA_36 779 + BK + CL on .2 and .3, from the machines' own V8 meter types): Master never bills them (all its
+   readings are on .C / .R since 04/2026) and CSSI 3687 already bills the same rental 2 x 779 + the 6 meters - left in, the
+   rental would bill twice. **Re-run after every 03b reload.** 15/12: AED_ATPNEW_TEST, AED_ATPNEW.
+   Not changed (user "3 ok" was for moving CSSI 00003447 to 3000-J0069): Master MR2612.0034 says "[CSSI 00003447] NINSO" but its
+   readings are CSSI 00002012's (JMG, 3000-J0069) - a header typo; the machine stays with NINSO. Report 09 now checks Master's
+   reading -> invoice link (28 such headers since 06/2026, all = the real machine's customer).
+
+15. Dates of CSSI 00003655, after step 14: `phase3\12_dates_cssi00003655.sql` (undo `..._undo.sql`, backup
+   `ATP_MIG.dbo.fix20261215_dates`). V.S. INDUSTRY 22U02092: Master changed it on 07/12 to the new agreement RAYK/2026/001,
+   01/09/2026 - 31/08/2031 (the migration had the dates Master first copied from CSSI 00000946). Machine + contract follow.
+   **Re-run after every 03b reload** (a reload from today's Master gives the same dates; the script then prints already done).
+
+16. PPD SEGAMAT zones, after step 8 (05): `phase3\13_segamat_zones.sql` (undo `..._undo.sql`, backup `ATP_MIG.dbo.fix20261215_zone`).
+   From the customer sheet `Pejabatan Pendidikan Daerah (PPD).xlsx` (15/12): each member's line text = ZONE D (19, incl. CSSI
+   00003205 which replaced 00002053) / ZONE C (15), zone D first. Needs the plug-in build that folds a 'T' consolidation per
+   line text (15/12/2026) to print Master's two lines (MR2612.0002); an older build prints one total line, same amount.
+   **Re-run after every 03b reload + step 8.**
+
+17. PPD ALOR GAJAH rental per machine, after step 16: `phase3\14_alor_gajah_rental.sql` (undo `..._undo.sql`, backup
+   `ATP_MIG.dbo.fix20261215_ag`). Customer sheet: "PLS FOLLOW MR2611.0119.R METHOD BY ITEM". The one RA_36 12,693.90 meter of
+   CSSI 00002504.01 becomes 609.90 and .02-.31 get RA_36 402.80 each; consolidation "CSSI 00002504.R" PPD ALOR GAJAH (one
+   line per machine, Master's line texts, Ref RENTAL, day 1) = MR2612.0060. **Re-run after every 03b reload.**
 
 ## Phase 4: October 2026 replay (`replay\`)
 

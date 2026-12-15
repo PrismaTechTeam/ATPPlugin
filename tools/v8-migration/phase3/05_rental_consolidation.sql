@@ -2,7 +2,9 @@
    the book (its migrations add dbo.zSCP2_RentalConsol / zSCP2_RentalConsolItem), and after step 7
    (04_after_1_5_0_17.sql). RE-RUN IT AFTER EVERY PHASE-3 RELOAD: 03b re-creates the migrated contracts, items and
    meters, which takes the rental meters below away again and brings the two fake contracts back.
-   NOT YET RUN ON AED_ATPNEW (27/11: run on the copy AED_ATPNEW_REPLAYRC only).
+   27/11: run on the copy AED_ATPNEW_REPLAYRC. 15/12/2026: run on AED_ATPNEW_TEST and AED_ATPNEW (12:56, user "please proceed";
+   60 rental meters added, both fake contracts inactive, 2 consolidations / 60 members; what it made is listed in
+   ATP_MIG.dbo.fix20261215_rc; undo: 05_rental_consolidation_undo.sql).
 
    Why: two CSSI in Master Accounting are not machines. Their serial in the client Excel is "RENTAL". Each stands for
    the monthly rental of a fleet of real school machines, billed by hand as ONE rental invoice to the district office,
