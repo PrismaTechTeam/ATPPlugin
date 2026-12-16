@@ -4,8 +4,7 @@ using ServiceContractPhotocopier.Classes.BaseForms;
 
 namespace ServiceContractPhotocopier.Reports
 {
-    [AutoCount.PlugIn.MenuItem("Service Contract Listing Report (IN MAINTENANCE)",
-    ParentMenuCaption = "Reports", MenuOrder = 140, ParentMenuOrder = 800)]
+    // 16/12/2026 user: hide every "coming soon" (IN MAINTENANCE) menu item - "Service Contract Listing Report (IN MAINTENANCE)" hidden; the form stays.
     [AutoCount.Application.SingleInstanceThreadForm(System.Windows.Forms.FormWindowState.Maximized, true)]
     public partial class ServiceContractListingReport_Form : ScpPlaceholder_Form
     {

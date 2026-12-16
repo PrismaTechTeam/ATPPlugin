@@ -6,10 +6,7 @@ using ServiceContractPhotocopier.Classes.BaseForms;
 
 namespace ServiceContractPhotocopier.ServiceContract.OperationForms
 {
-    [AutoCount.PlugIn.MenuItem("Outstanding Service Contract Item Inquiry (IN MAINTENANCE)",
-    ParentMenuCaption = "Inquiry", MenuOrder = 60, ParentMenuOrder = 700,
-    OpenAccessRight = AccessRightsConsts.CMD_OPEN_SCP_OUTSTANDING_CONTRACT_ITEM,
-    VisibleAccessRight = AccessRightsConsts.CMD_SHOW_SCP_OUTSTANDING_CONTRACT_ITEM)]
+    // 16/12/2026 user: "remove all coming soon" from the Inquiry menu - menu item "Outstanding Service Contract Item Inquiry (IN MAINTENANCE)" removed; the form stays.
     [AutoCount.Application.SingleInstanceThreadForm(System.Windows.Forms.FormWindowState.Maximized, true)]
     public partial class OutstandingServiceContractItem_Form : ScpLookupLst_Form
     {
