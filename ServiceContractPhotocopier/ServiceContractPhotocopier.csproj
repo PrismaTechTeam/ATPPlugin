@@ -923,6 +923,9 @@
     <Compile Include="Service Contract\Operation Forms\ContractCardInquiry_Form.Designer.cs">
       <DependentUpon>ContractCardInquiry_Form.cs</DependentUpon>
     </Compile>
+    <Compile Include="Service Contract\Operation Forms\MasterSearch_Form.cs">
+      <SubType>Form</SubType>
+    </Compile>
     <Compile Include="Service Contract\Operation Forms\MachineTransactions_Form.cs">
       <SubType>Form</SubType>
     </Compile>
