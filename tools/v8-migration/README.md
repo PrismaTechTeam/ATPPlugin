@@ -169,6 +169,13 @@ backfilled on that load too). Steps 7-10 wait for the plug-in builds that add th
    CSSI 00002504.01 becomes 609.90 and .02-.31 get RA_36 402.80 each; consolidation "CSSI 00002504.R" PPD ALOR GAJAH (one
    line per machine, Master's line texts, Ref RENTAL, day 1) = MR2612.0060. **Re-run after every 03b reload.**
 
+18. New Master CSSI after the 05/12 load (16/12): re-stage (01_load_raw, 01b_load_pums, 02_map), then
+   `python -I gen_load_new.py` writes `phase3\15_load_new_cssi.sql` + `_undo.sql` for the contracts listed in it (whole new
+   contracts + new machines of existing ones). It only adds (MERGE ... OUTPUT from tgt_*, key map
+   `ATP_MIG.dbo.map_keys_new_20261216`) and ends the old CSSI of machines that moved to them (stg_serial_move). 16/12:
+   10 contracts, 433 machines (A0381 CSSI 00003656 377, A0377 +36 into CSSI 00003600, A0382 10, ...). To follow Master before
+   the first bill: re-stage, undo, run again. After a full 03b reload this step is not needed (03b loads them).
+
 ## Phase 4: October 2026 replay (`replay\`)
 
 Re-bills October with the plug-in's own path for every migrated contract and holds it against MR2610. Never on AED_ATPNEW:
